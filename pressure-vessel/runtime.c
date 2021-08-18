@@ -4629,6 +4629,7 @@ pv_runtime_create_aliases (PvRuntime *self,
   for (guint i = 0; i < json_array_get_length (libraries_array); i++)
     {
       const gchar *soname = NULL;
+      const gchar *dot_so_dot;
       g_autofree gchar *soname_in_runtime = NULL;
       g_autofree gchar *soname_in_runtime_usr = NULL;
       g_autofree gchar *soname_in_overrides = NULL;
@@ -4648,12 +4649,11 @@ pv_runtime_create_aliases (PvRuntime *self,
       soname = members->data;
 
       object = json_object_get_object_member (object, soname);
-      if (!json_object_has_member (object, "aliases"))
-        continue;
 
-      aliases_array = json_object_get_array_member (object, "aliases");
-      if (aliases_array == NULL || json_array_get_length (aliases_array) == 0)
-        continue;
+      if (!json_object_has_member (object, "aliases"))
+        aliases_array = NULL;
+      else
+        aliases_array = json_object_get_array_member (object, "aliases");
 
       soname_in_overrides = g_build_filename (arch->libdir_in_current_namespace,
                                               soname, NULL);
@@ -4666,23 +4666,54 @@ pv_runtime_create_aliases (PvRuntime *self,
 
       if (g_file_test (soname_in_overrides,
                        (G_FILE_TEST_IS_REGULAR | G_FILE_TEST_IS_SYMLINK)))
-        target = g_build_filename (arch->libdir_in_container, soname, NULL);
+        {
+          target = g_build_filename (arch->libdir_in_container, soname, NULL);
+        }
       else if (g_file_test (soname_in_runtime_usr,
                             (G_FILE_TEST_IS_REGULAR | G_FILE_TEST_IS_SYMLINK)))
-        target = g_build_filename ("/usr/lib", arch->details->tuple, soname, NULL);
+        {
+          target = g_build_filename ("/usr/lib", arch->details->tuple, soname, NULL);
+        }
       else if (g_file_test (soname_in_runtime,
                             (G_FILE_TEST_IS_REGULAR | G_FILE_TEST_IS_SYMLINK)))
-        target = g_build_filename ("/lib", arch->details->tuple, soname, NULL);
+        {
+          target = g_build_filename ("/lib", arch->details->tuple, soname, NULL);
+        }
       else
-        return glnx_throw (error, "The expected library %s is missing from both the runtime "
-                           "and the \"overrides\" directory", soname);
+        {
+          g_warning ("The expected library %s is missing from both the runtime "
+                     "and the \"overrides\" directory", soname);
+          continue;
+        }
+
+      dot_so_dot = strstr (soname, ".so.");
+
+      if (dot_so_dot != NULL)
+        {
+          g_autofree gchar *alias = g_strndup (soname, (dot_so_dot - soname) + 3);
+          g_autofree gchar *dest = g_build_filename (arch->aliases_in_current_namespace,
+                                                     alias, NULL);
+
+          g_debug ("Creating alias %s for %s", dest, target);
+
+          if (symlink (target, dest) != 0 && errno != EEXIST)
+            return glnx_throw_errno_prefix (error,
+                                            "Unable to create symlink %s -> %s",
+                                            dest, target);
+        }
+
+      if (aliases_array == NULL || json_array_get_length (aliases_array) == 0)
+        continue;
 
       for (guint j = 0; j < json_array_get_length (aliases_array); j++)
         {
           g_autofree gchar *dest = g_build_filename (arch->aliases_in_current_namespace,
                                                      json_array_get_string_element (aliases_array, j),
                                                      NULL);
-          if (symlink (target, dest) != 0)
+
+          g_debug ("Creating alias %s for %s", dest, target);
+
+          if (symlink (target, dest) != 0 && errno != EEXIST)
             return glnx_throw_errno_prefix (error,
                                             "Unable to create symlink %s -> %s",
                                             dest, target);
