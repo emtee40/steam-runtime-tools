@@ -1310,6 +1310,109 @@ print_physical_device_info (VkInstance instance,
       else
         g_warning ("Unable to find vkGetPhysicalDeviceProperties2");
     }
+  else
+    {
+      VkPhysicalDeviceDriverProperties driver_props = {};
+      /* Vulkan 1.1 or older: do it the hard way, by checking whether it
+       * implements the necessary extensions to implement
+       * vkGetPhysicalDeviceProperties2KHR() and
+       * the VkPhysicalDeviceDriverProperties struct. */
+      g_autofree VkExtensionProperties *exts = NULL;
+      gboolean have_props2_khr = FALSE;
+      gboolean have_driver_props_khr = FALSE;
+      uint32_t n = 0;
+      gsize i;
+
+      if (vkEnumerateDeviceExtensionProperties (physical_device, NULL, &n, NULL) == VK_SUCCESS)
+        {
+          exts = g_new0 (VkExtensionProperties, n);
+
+          if (vkEnumerateDeviceExtensionProperties (physical_device, NULL, &n, exts) != VK_SUCCESS)
+            {
+              g_warning ("Unable to enumerate implemented extensions");
+              n = 0;
+            }
+
+          g_debug ("Device \"%s\" implements %u extensions",
+                   device_properties.properties.deviceName, n);
+        }
+      else
+        {
+          g_debug ("Unable to count implemented extensions?");
+          n = 0;
+        }
+
+      for (i = 0; i < n; i++)
+        {
+          g_debug ("Extension #%" G_GSIZE_FORMAT ": %s v%u",
+                   i, exts[i].extensionName, exts[i].specVersion);
+
+          if (strcmp (exts[i].extensionName,
+                      VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME) == 0)
+            have_props2_khr = TRUE;
+          else if (strcmp (exts[i].extensionName,
+                   VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME) == 0)
+            have_driver_props_khr = TRUE;
+        }
+
+      if ((have_props2_khr || device_properties.properties.apiVersion >= VK_API_VERSION_1_1)
+          && have_driver_props_khr)
+        {
+          /* The constants are numerically equal and the structs are
+           * equivalent before and after promotion from extension to core */
+          G_STATIC_ASSERT (VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2
+                           == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2_KHR);
+          G_STATIC_ASSERT (sizeof (VkPhysicalDeviceProperties2)
+                           == sizeof (VkPhysicalDeviceProperties2KHR));
+          G_STATIC_ASSERT (VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES
+                           == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES_KHR);
+          G_STATIC_ASSERT (sizeof (VkPhysicalDeviceDriverProperties)
+                           == sizeof (VkPhysicalDeviceDriverPropertiesKHR));
+
+          device_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+          driver_props.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES_KHR;
+          device_properties.pNext = &driver_props;
+
+          if (device_properties.properties.apiVersion >= VK_API_VERSION_1_1)
+            get_props2 = GET_INSTANCE_PROC (instance, vkGetPhysicalDeviceProperties2);
+          else
+            get_props2 = GET_INSTANCE_PROC (instance, vkGetPhysicalDeviceProperties2KHR);
+
+          if (get_props2 != NULL)
+            {
+              get_props2 (physical_device, &device_properties);
+
+              /* These properties are equivalent to Vulkan 1.2 properties,
+               * so copy them into the Vulkan 1.2 struct to simplify
+               * subsequent access. */
+              props12.driverID = driver_props.driverID;
+              /* The name and info are char arrays inlined into the struct
+               * rather than pointers to elsewhere */
+              strncpy (props12.driverName, driver_props.driverName,
+                       MIN (sizeof (props12.driverName) - 1,
+                            sizeof (driver_props.driverName)));
+              strncpy (props12.driverInfo, driver_props.driverInfo,
+                       MIN (sizeof (props12.driverInfo) - 1,
+                            sizeof (driver_props.driverInfo)));
+            }
+          else if (device_properties.properties.apiVersion >= VK_API_VERSION_1_1)
+            {
+              g_warning ("Device is Vulkan 1.1 but cannot find "
+                         "vkGetPhysicalDeviceProperties2");
+            }
+          else
+            {
+              g_warning ("Device has %s extension but cannot find "
+                         "vkGetPhysicalDeviceProperties2KHR",
+                         VK_KHR_DRIVER_PROPERTIES_EXTENSION_NAME);
+            }
+        }
+      else
+        {
+          g_debug ("have_props2_khr: %d, have_driver_props_khr: %d",
+                   have_props2_khr, have_driver_props_khr);
+        }
+    }
 
   json_builder_set_member_name (builder, "device-name");
   json_builder_add_string_value (builder, device_properties.properties.deviceName);
