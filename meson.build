@@ -362,6 +362,7 @@ endif
 
 if get_option('bin')
   subdir('bin')
+  subdir('portal')
 endif
 
 if get_option('pressure_vessel') and get_option('bin')
