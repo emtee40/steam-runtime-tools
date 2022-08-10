@@ -29,6 +29,7 @@
 
 #include "flatpak-utils-base-private.h"
 #include "flatpak-utils-private.h"
+#include "wrap-setup.h"
 
 /* Order matters here: root, steam and steambeta are or might be symlinks
  * to the root of the Steam installation, so we want to bind-mount their
@@ -264,7 +265,8 @@ expose_steam (FlatpakExports *exports,
 }
 
 gboolean
-pv_wrap_use_home (PvHomeMode mode,
+pv_wrap_use_home (int root_fd,
+                  PvHomeMode mode,
                   const char *real_home,
                   const char *private_home,
                   FlatpakExports *exports,
@@ -285,29 +287,15 @@ pv_wrap_use_home (PvHomeMode mode,
                                          FLATPAK_FILESYSTEM_MODE_READ_WRITE,
                                          real_home);
 
-        /* If we are sharing the home directory with the host, also share
-         * common mount points for removable media. */
-        flatpak_exports_add_path_expose (exports,
-                                         FLATPAK_FILESYSTEM_MODE_READ_WRITE,
-                                         "/media");
-        flatpak_exports_add_path_expose (exports,
-                                         FLATPAK_FILESYSTEM_MODE_READ_WRITE,
-                                         "/mnt");
-        flatpak_exports_add_path_expose (exports,
-                                         FLATPAK_FILESYSTEM_MODE_READ_WRITE,
-                                         "/run/media");
-
-        /* If we are sharing the home directory with the host, also share
-         * typical FHS directories that do not have any other mapping. */
-        flatpak_exports_add_path_expose (exports,
-                                         FLATPAK_FILESYSTEM_MODE_READ_WRITE,
-                                         "/home");
-        flatpak_exports_add_path_expose (exports,
-                                         FLATPAK_FILESYSTEM_MODE_READ_WRITE,
-                                         "/opt");
-        flatpak_exports_add_path_expose (exports,
-                                         FLATPAK_FILESYSTEM_MODE_READ_WRITE,
-                                         "/srv");
+        /* This covers /run/media and most top-level directories,
+         * notably /home, /media, /mnt, /opt and /srv, as well as
+         * custom (non-FHS, locally-defined) top-level directories
+         * like /large-disk-drive. */
+        if (!pv_export_root_dirs_like_filesystem_host (root_fd,
+                                                       exports,
+                                                       FLATPAK_FILESYSTEM_MODE_READ_WRITE,
+                                                       error))
+          return FALSE;
 
         /* We always export /tmp for now (see below) and it seems odd
          * to share /tmp with the host, but not /var/tmp.

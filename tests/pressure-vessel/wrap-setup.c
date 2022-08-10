@@ -927,8 +927,8 @@ test_use_home_shared (Fixture *f,
   gboolean ret;
 
   fixture_populate_dir (f, f->mock_host_fd, paths, G_N_ELEMENTS (paths));
-  ret = pv_wrap_use_home (PV_HOME_MODE_SHARED, "/home/user", NULL, exports,
-                          f->bwrap, container_env, &local_error);
+  ret = pv_wrap_use_home (f->mock_host_fd, PV_HOME_MODE_SHARED, "/home/user",
+                          NULL, exports, f->bwrap, container_env, &local_error);
   g_assert_no_error (local_error);
   g_assert_true (ret);
   flatpak_exports_append_bwrap_args (exports, f->bwrap);
@@ -959,8 +959,8 @@ test_use_home_shared (Fixture *f,
    * for it */
   assert_bwrap_does_not_contain (f->bwrap, "/tmp");
 
-  /* We don't currently export miscellaneous top-level directories */
-  assert_bwrap_does_not_contain (f->bwrap, "/games");
+  /* We do export miscellaneous top-level directories */
+  assert_bwrap_contains (f->bwrap, "--bind", "/games", "/games");
 
   /* /run is out of scope */
   assert_bwrap_does_not_contain (f->bwrap, "/run/dbus");

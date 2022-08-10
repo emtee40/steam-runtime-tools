@@ -1717,7 +1717,7 @@ main (int argc,
 
       bwrap_home_arguments = flatpak_bwrap_new (flatpak_bwrap_empty_env);
 
-      if (!pv_wrap_use_home (home_mode, home, private_home,
+      if (!pv_wrap_use_home (root_fd, home_mode, home, private_home,
                              exports, bwrap_home_arguments, container_env,
                              error))
         goto out;

@@ -42,7 +42,8 @@ typedef enum
   PV_HOME_MODE_SHARED,
 } PvHomeMode;
 
-gboolean pv_wrap_use_home (PvHomeMode mode,
+gboolean pv_wrap_use_home (int root_fd,
+                           PvHomeMode mode,
                            const char *real_home,
                            const char *private_home,
                            FlatpakExports *exports,

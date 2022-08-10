@@ -285,6 +285,11 @@ shared read/write:
 (Note that this changed in pressure-vessel 0.20220803.0.
 In older versions, only `/var/tmp` follows the home directory.)
 
+* All other top-level directories not listed as [never shared][],
+    for example `/large-disk-drive`
+
+(Note that this changed (again) in pressure-vessel 0.202208xx.x.)
+
 If the home directory is not shared, then those locations are not
 share either.
 
@@ -293,21 +298,6 @@ If it is not shared, then it is a bind-mount or symbolic link pointing to
 a medium-term temporary directory in the game-specific private home
 directory, such as `~/.var/app/com.steampowered.App1234/.cache/tmp`
 (this is consistent with Flatpak's behaviour).
-
-## Usually not shared
-
-[Usually not shared]: #usually-not-shared
-
-All top-level directories that are not otherwise mentioned are generally
-not shared with the container. This includes any custom top-level
-directory such as `/large-disk-drive`.
-
-Users can instruct the container runtime framework to share locations
-in this category between the host system and the container by setting
-the `STEAM_COMPAT_MOUNTS`, `PRESSURE_VESSEL_FILESYSTEMS_RW` and/or
-`PRESSURE_VESSEL_FILESYSTEMS_RO` environment variables.
-These environment variables cannot be used for locations that are
-[never shared][].
 
 ## Summary
 
@@ -350,4 +340,4 @@ This assumes Steam is not running [under Flatpak][].
 * `/nix`: [always shared][]
 * `/overrides`: used internally by [the runtime][]
 * Custom non-FHS top-level directories, e.g. `/large-disk-drive`:
-    [usually not shared][]
+    [follows the home directory][]
