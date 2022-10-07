@@ -30,6 +30,11 @@
 # define G_OPTION_FLAG_NONE (0)
 #endif
 
+#if !GLIB_CHECK_VERSION(2, 70, 0)
+#define G_OPTION_ENTRY_NULL \
+  { NULL, '\0', G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, NULL, NULL, NULL }
+#endif
+
 #ifndef G_SPAWN_DEFAULT
 #define G_SPAWN_DEFAULT 0
 #endif

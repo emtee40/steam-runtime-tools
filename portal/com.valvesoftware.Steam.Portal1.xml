@@ -1,0 +1,51 @@
+<!DOCTYPE node PUBLIC
+"-//freedesktop//DTD D-BUS Object Introspection 1.0//EN"
+"http://www.freedesktop.org/standards/dbus/1.0/introspect.dtd">
+
+<!--
+  Copyright © 2022 Collabora Ltd.
+  SPDX-License-Identifier: MIT
+-->
+
+<node name="/" xmlns:doc="http://www.freedesktop.org/dbus/1.0/doc.dtd">
+  <!--
+    com.valvesoftware.Steam.Portal1:
+    @short_description: Interface to interact with Steam
+
+    The org.freedesktop.portal.Steam service can be used by applications
+    in a Flatpak sandbox to communicate with Steam.
+    It exports an object at /com/valvesoftware/Steam/Portal1 which
+    implements the com.valvesoftware.Steam.Portal1 interface.
+
+    All objects and methods implemented by this service must be suitable
+    to be invoked by a sandboxed application, either because they are
+    harmless to invoke or because they carry out any necessary prompting
+    for permission internally.
+
+    For example, opening an arbitrary steam:// URL would not be a suitable
+    thing to add to this interface, because sandboxed applications should
+    not be allowed to open URLs that immediately take an action, such as
+    steam://forceinputappid, steam://connect or steam://friends/add.
+  -->
+  <interface name='com.valvesoftware.Steam.Portal1'>
+
+    <!--
+      Version:
+
+      Minor version of this interface.
+      The major version is part of the name.
+      This documentation describes version 0 of this interface.
+    -->
+    <property name="Version" type="u" access="read"/>
+
+    <!--
+      OpenKeyboard:
+
+      Open Steam's on-screen keyboard.
+      Input will be delivered to the focused application via X or Wayland.
+    -->
+    <method name="OpenKeyboard">
+    </method>
+
+  </interface>
+</node>

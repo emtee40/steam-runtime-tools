@@ -385,6 +385,7 @@ endif
 
 if get_option('bin')
   subdir('bin')
+  subdir('portal')
 endif
 
 if get_option('libcurl_compat')
