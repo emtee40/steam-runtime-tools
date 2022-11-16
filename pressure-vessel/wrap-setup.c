@@ -28,6 +28,7 @@
 #include "libglnx.h"
 
 #include <string.h>
+#include <syslog.h>
 
 #include "bwrap.h"
 #include "flatpak-run-private.h"
@@ -598,6 +599,39 @@ pv_wrap_move_into_scope (const char *steam_app_id)
 
   if (local_error != NULL)
     g_debug ("Cannot move into a systemd scope: %s", local_error->message);
+}
+
+/*
+ * If force is TRUE or the original stdout/stderr are already pointing
+ * to the Journal, replace them with a new Journal stream labelled
+ * according to steam_app_id.
+ */
+void
+pv_wrap_game_to_journal (const char *steam_app_id,
+                         gboolean force,
+                         int original_stdout,
+                         int original_stderr)
+{
+  g_autofree gchar *identifier = NULL;
+
+  if (steam_app_id != NULL)
+    {
+      if (steam_app_id[0] == '\0')
+        steam_app_id = NULL;
+      else if (strcmp (steam_app_id, "0") == 0)
+        steam_app_id = NULL;
+    }
+
+  if (steam_app_id != NULL)
+    identifier = g_strdup_printf ("steam-app%s", steam_app_id);
+  else
+    identifier = g_strdup ("steam-unknown");
+
+  if (force || g_log_writer_is_journald (original_stdout))
+    _srt_stdio_to_journal (identifier, original_stdout, LOG_INFO, NULL);
+
+  if (force || g_log_writer_is_journald (original_stderr))
+    _srt_stdio_to_journal (identifier, original_stderr, LOG_NOTICE, NULL);
 }
 
 static void

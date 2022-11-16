@@ -410,6 +410,7 @@ static char *opt_runtime_id = NULL;
 static Tristate opt_share_home = TRISTATE_MAYBE;
 static gboolean opt_share_pid = TRUE;
 static gboolean opt_single_thread = FALSE;
+static gboolean opt_systemd_logging = FALSE;
 static gboolean opt_systemd_scope = FALSE;
 static double opt_terminate_idle_timeout = 0.0;
 static double opt_terminate_timeout = -1.0;
@@ -943,6 +944,12 @@ static GOptionEntry options[] =
     G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_single_thread,
     "Disable multi-threaded code paths, for debugging",
     NULL },
+  { "systemd-logging", '\0',
+    G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_systemd_logging,
+    "Send the game's output to the systemd Journal", NULL },
+  { "no-systemd-logging", '\0',
+    G_OPTION_FLAG_REVERSE, G_OPTION_ARG_NONE, &opt_systemd_logging,
+    "Do not send the game's output to the systemd Journal", NULL },
   { "systemd-scope", '\0',
     G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_systemd_scope,
     "Attempt to run the game in a systemd scope", NULL },
@@ -1135,6 +1142,8 @@ main (int argc,
 
   opt_remove_game_overlay = _srt_boolean_environment ("PRESSURE_VESSEL_REMOVE_GAME_OVERLAY",
                                                       FALSE);
+  opt_systemd_logging = _srt_boolean_environment ("PRESSURE_VESSEL_SYSTEMD_LOGGING",
+                                                  opt_systemd_logging);
   opt_systemd_scope = _srt_boolean_environment ("PRESSURE_VESSEL_SYSTEMD_SCOPE",
                                                 opt_systemd_scope);
   opt_import_vulkan_layers = _srt_boolean_environment ("PRESSURE_VESSEL_IMPORT_VULKAN_LAYERS",
@@ -2519,6 +2528,8 @@ main (int argc,
   if (opt_systemd_scope)
     pv_wrap_move_into_scope (steam_app_id);
 
+  pv_wrap_game_to_journal (steam_app_id, opt_systemd_logging,
+                           original_stdout, original_stderr);
   pv_bwrap_execve (final_argv, original_stdout, original_stderr, error);
 
 out:

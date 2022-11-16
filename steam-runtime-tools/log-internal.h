@@ -62,3 +62,7 @@ void _srt_util_set_up_logging (const char *identifier);
 gboolean _srt_util_restore_saved_fd (int saved_fd,
                                      int target_fd,
                                      GError **error);
+gboolean _srt_stdio_to_journal (const char *identifier,
+                                int target_fd,
+                                int priority,
+                                GError **error);

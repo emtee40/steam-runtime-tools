@@ -55,6 +55,10 @@ gboolean pv_export_root_dirs_like_filesystem_host (int root_fd,
                                                    GError **error);
 
 void pv_wrap_move_into_scope (const char *steam_app_id);
+void pv_wrap_game_to_journal (const char *steam_app_id,
+                              gboolean force,
+                              int original_stdout,
+                              int original_stderr);
 
 /**
  * PvAppendPreloadFlags:

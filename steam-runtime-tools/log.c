@@ -108,7 +108,7 @@ no_sd_journal_stream_fd (const char *identifier,
  *
  * Returns: %TRUE on success
  */
-static gboolean
+gboolean
 _srt_stdio_to_journal (const char *identifier,
                        int target_fd,
                        int priority,
