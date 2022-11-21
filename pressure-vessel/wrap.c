@@ -384,7 +384,6 @@ typedef enum
 
 static gboolean opt_batch = FALSE;
 static gboolean opt_copy_runtime = FALSE;
-static gboolean opt_deterministic = FALSE;
 static gboolean opt_devel = FALSE;
 static char **opt_env_if_host = NULL;
 static char **opt_filesystems = NULL;
@@ -754,11 +753,6 @@ static GOptionEntry options[] =
     G_OPTION_FLAG_FILENAME|G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_CALLBACK,
     &opt_copy_runtime_into_cb,
     "Deprecated alias for --copy-runtime and --variable-dir", "DIR" },
-  { "deterministic", '\0',
-    G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_deterministic,
-    "Enforce a deterministic sort order on arbitrarily-ordered things, "
-    "even if that's slower. [Default if $PRESSURE_VESSEL_DETERMINISTIC is 1]",
-    NULL },
   { "devel", '\0',
     G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_devel,
     "Use a more permissive configuration that is helpful during development "
@@ -1108,8 +1102,6 @@ main (int argc,
                             NULL, NULL);
   opt_copy_runtime = _srt_boolean_environment ("PRESSURE_VESSEL_COPY_RUNTIME",
                                                opt_copy_runtime);
-  opt_deterministic = _srt_boolean_environment ("PRESSURE_VESSEL_DETERMINISTIC",
-                                                FALSE);
   opt_devel = _srt_boolean_environment ("PRESSURE_VESSEL_DEVEL", FALSE);
   opt_runtime_id = g_strdup (g_getenv ("PRESSURE_VESSEL_RUNTIME_ID"));
 
@@ -1168,15 +1160,14 @@ main (int argc,
 
   log_flags = SRT_LOG_FLAGS_DIVERT_STDOUT | SRT_LOG_FLAGS_OPTIONALLY_JOURNAL;
 
-  if (opt_deterministic)
-    log_flags |= SRT_LOG_FLAGS_DIFFABLE;
-
   if (opt_verbose)
     log_flags |= SRT_LOG_FLAGS_DEBUG;
 
   if (!_srt_util_set_glib_log_handler (NULL, G_LOG_DOMAIN, log_flags,
                                        NULL, NULL, error))
     goto out;
+
+  log_flags = _srt_util_get_log_flags ();
 
   pv_wrap_detect_virtualization (&interpreter_root, &host_machine);
 
@@ -1645,7 +1636,7 @@ main (int argc,
     {
       SrtDirentCompareFunc cmp = NULL;
 
-      if (opt_deterministic)
+      if (log_flags & SRT_LOG_FLAGS_DIFFABLE)
         cmp = _srt_dirent_strcmp;
 
       if (!pv_runtime_garbage_collect_legacy (opt_variable_dir,
@@ -1669,7 +1660,7 @@ main (int argc,
       g_autofree gchar *runtime_resolved = NULL;
       const char *runtime_path = NULL;
 
-      if (opt_deterministic)
+      if (log_flags & SRT_LOG_FLAGS_DIFFABLE)
         flags |= PV_RUNTIME_FLAGS_DETERMINISTIC;
 
       if (opt_gc_runtimes)
@@ -1698,7 +1689,7 @@ main (int argc,
       if (opt_copy_runtime)
         flags |= PV_RUNTIME_FLAGS_COPY_RUNTIME;
 
-      if (opt_deterministic || opt_single_thread)
+      if ((log_flags & SRT_LOG_FLAGS_DIFFABLE) || opt_single_thread)
         flags |= PV_RUNTIME_FLAGS_SINGLE_THREAD;
 
       if (flatpak_subsandbox != NULL)
@@ -1796,7 +1787,7 @@ main (int argc,
     {
       SrtDirentCompareFunc cmp = NULL;
 
-      if (opt_deterministic)
+      if (log_flags & SRT_LOG_FLAGS_DIFFABLE)
         cmp = _srt_dirent_strcmp;
 
       g_assert (!is_flatpak_env);

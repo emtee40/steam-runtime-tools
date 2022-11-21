@@ -680,3 +680,12 @@ _srt_util_set_glib_log_handler (const char *prgname,
 
   return TRUE;
 }
+
+/*
+ * Return the log flags that are currently active.
+ */
+SrtLogFlags
+_srt_util_get_log_flags (void)
+{
+  return log_settings.flags;
+}
