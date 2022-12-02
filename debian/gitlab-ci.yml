@@ -506,7 +506,7 @@ deploy:
           when: on_success
         # To debug changes to this CI step, change this to when: on_success
         # or when: manual, and push to a protected branch
-        - when: never
+        - when: on_success
     image: "${DEVEL_DOCKER_REGISTRY}/${DEVEL_DOCKER_IMAGE}"
     variables:
         STEAM_CI_DEPENDENCIES: >-
