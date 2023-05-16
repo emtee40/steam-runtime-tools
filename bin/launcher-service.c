@@ -26,6 +26,8 @@
 
 #include "config.h"
 
+#include "libglnx.h"
+
 #include <errno.h>
 #include <locale.h>
 #include <stdio.h>
@@ -40,6 +42,7 @@
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
 
+#include "steam-runtime-tools/container-internal.h"
 #include "steam-runtime-tools/glib-backports-internal.h"
 #include "steam-runtime-tools/launcher-internal.h"
 #include "steam-runtime-tools/log-internal.h"
@@ -51,6 +54,24 @@
 
 /* Absence of GConnectFlags; slightly more readable than a magic number */
 #define CONNECT_FLAGS_NONE (0)
+
+/*
+ * Purpose:
+ * @PURPOSE_UNSPECIFIED: the default
+ * @PURPOSE_HOST: service is listening on the host system
+ * @PURPOSE_INSIDE_APP: service is listening inside a pressure-vessel
+ *  per-app container
+ * @PURPOSE_ALONGSIDE_STEAM: service is listening outside the pressure-vessel
+ *  container (alongside the Steam client), but not necessarily on the
+ *  host system
+ */
+typedef enum
+{
+  PURPOSE_UNSPECIFIED = 0,
+  PURPOSE_HOST,
+  PURPOSE_INSIDE_APP,
+  PURPOSE_ALONGSIDE_STEAM,
+} Purpose;
 
 /*
  * ExportState:
@@ -99,6 +120,7 @@ typedef struct
   ExportState export_state;
   int exit_status;
   PvLauncherServerFlags flags;
+  Purpose purpose;
 } PvLauncherServer;
 
 typedef struct
@@ -924,6 +946,27 @@ pv_launcher_server_finish_startup (PvLauncherServer *self,
     {
       g_autofree char *launch_client = find_launch_client_shell_quoted ();
       const char *bus_name = _srt_portal_listener_get_suggested_bus_name (self->listener);
+      const char *where;
+
+      switch (self->purpose)
+        {
+          case PURPOSE_HOST:
+            where = "on the host system";
+            break;
+
+          case PURPOSE_ALONGSIDE_STEAM:
+            where = "alongside the Steam client";
+            break;
+
+          case PURPOSE_INSIDE_APP:
+            where = "in the per-app container";
+            break;
+
+          case PURPOSE_UNSPECIFIED:
+          default:
+            where = "in its environment";
+            break;
+        }
 
       /* This is an unstructured hint for users, so write it to stderr
        * rather than anywhere machine-readable. Don't put any special
@@ -931,7 +974,7 @@ pv_launcher_server_finish_startup (PvLauncherServer *self,
       g_printerr ("\n");
       g_printerr ("Starting program with command-launcher service.\n");
       g_printerr ("\n");
-      g_printerr ("To inject commands into the container, use a command like:\n");
+      g_printerr ("To run commands %s, use a command like:\n", where);
       g_printerr ("\n");
       g_printerr ("%s \\\n", launch_client);
 
@@ -1316,11 +1359,12 @@ pv_launcher_server_set_up_exit_on_readable (PvLauncherServer *server,
   return TRUE;
 }
 
-static gchar **opt_bus_names = NULL;
+static GPtrArray *opt_bus_names = NULL;
 static gboolean opt_exec_fallback = FALSE;
 static gint opt_exit_on_readable_fd = -1;
 static gboolean opt_hint = FALSE;
 static gint opt_info_fd = -1;
+static Purpose opt_purpose = PURPOSE_UNSPECIFIED;
 static gboolean opt_replace = FALSE;
 static gchar *opt_socket = NULL;
 static gchar *opt_socket_directory = NULL;
@@ -1338,19 +1382,71 @@ opt_session_cb (const gchar *option_name G_GNUC_UNUSED,
 {
   /* We use opt_bus_names != NULL as the signal that we will be connecting
    * to the session bus, so we can allocate an empty array here.
-   * Allocate it with space for the automatically-chosen bus name,
-   * a unique per-app-instance bus name and NULL, so that the
-   * g_realloc_n() later will be a no-op. */
+   * Allocate it with space for a global bus name, the automatically-chosen
+   * per-app bus name, a unique per-app-instance bus name and NULL, so that
+   * the reallocation later will be a no-op. */
   if (opt_bus_names == NULL)
-    opt_bus_names = g_new0 (gchar *, 3);
+    opt_bus_names = g_ptr_array_new_full (4, g_free);
+
+  return TRUE;
+}
+
+static gboolean
+opt_bus_name_cb (G_GNUC_UNUSED const gchar *option_name,
+                 const gchar *value,
+                 G_GNUC_UNUSED gpointer data,
+                 GError **error)
+{
+  opt_session_cb (NULL, NULL, NULL, NULL);
+
+  if (!g_dbus_is_name (value))
+    {
+      g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                   "\"%s\" is not a valid D-Bus name", value);
+      return FALSE;
+    }
+
+  g_ptr_array_add (opt_bus_names, g_strdup (value));
+  return TRUE;
+}
+
+static gboolean
+opt_purpose_cb (const char *option_name,
+                const char *value G_GNUC_UNUSED,
+                gpointer data G_GNUC_UNUSED,
+                GError **error)
+{
+  opt_session_cb (NULL, NULL, NULL, NULL);
+
+  if (opt_purpose != PURPOSE_UNSPECIFIED)
+    {
+      g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_FAILED,
+                   "Only one of --host, --inside-app or --alongside-steam can be used");
+      return FALSE;
+    }
+
+  if (g_str_equal (option_name, "--host"))
+    opt_purpose = PURPOSE_HOST;
+  else if (g_str_equal (option_name, "--inside-app"))
+    opt_purpose = PURPOSE_INSIDE_APP;
+  else if (g_str_equal (option_name, "--alongside-steam"))
+    opt_purpose = PURPOSE_ALONGSIDE_STEAM;
+  else
+    g_assert_not_reached ();
 
   return TRUE;
 }
 
 static GOptionEntry options[] =
 {
+  { "alongside-steam", '\0',
+    G_OPTION_FLAG_NO_ARG, G_OPTION_ARG_CALLBACK, opt_purpose_cb,
+    "The launcher service is running alongside the Steam client, outside any "
+    "per-Steam-app pressure-vessel container, but possibly inside some other "
+    "sandbox such as Flatpak or Snap.",
+    NULL },
   { "bus-name", '\0',
-    G_OPTION_FLAG_NONE, G_OPTION_ARG_STRING_ARRAY, &opt_bus_names,
+    G_OPTION_FLAG_NONE, G_OPTION_ARG_CALLBACK, opt_bus_name_cb,
     "Use this well-known name on the D-Bus session bus. [may repeat]",
     "NAME" },
   { "exec-fallback", '\0',
@@ -1366,11 +1462,19 @@ static GOptionEntry options[] =
     G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_hint,
     "Show an example steam-runtime-launch-client command on stderr.",
     NULL, },
+  { "host", '\0',
+    G_OPTION_FLAG_NO_ARG, G_OPTION_ARG_CALLBACK, opt_purpose_cb,
+    "The launcher service is running on the host system.",
+    NULL },
   { "info-fd", '\0',
     G_OPTION_FLAG_NONE, G_OPTION_ARG_INT, &opt_info_fd,
     "Indicate readiness and print details of how to connect on this "
     "file descriptor instead of stdout.",
     "FD" },
+  { "inside-app", '\0',
+    G_OPTION_FLAG_NO_ARG, G_OPTION_ARG_CALLBACK, opt_purpose_cb,
+    "The launcher service is running inside a per-app pressure-vessel container.",
+    NULL },
   { "replace", '\0',
     G_OPTION_FLAG_NONE, G_OPTION_ARG_NONE, &opt_replace,
     "Replace a previous instance with the same bus name. "
@@ -1439,6 +1543,7 @@ main (int argc,
   char **wrapped_command = NULL;
   FILE *info_fh = NULL;
   FILE *original_stdout = NULL;
+  const char * const *bus_names = NULL;
 
   server->exit_status = EX_USAGE;
   server->listener = _srt_portal_listener_new ();
@@ -1500,6 +1605,8 @@ main (int argc,
                                            NULL, NULL, error))
         goto out;
     }
+
+  server->purpose = opt_purpose;
 
   if (opt_verbose || opt_hint)
     server->flags |= PV_LAUNCHER_SERVER_FLAGS_HINT;
@@ -1599,48 +1706,91 @@ main (int argc,
                                                         (GDestroyNotify) pid_data_free);
 
   /* Choose a bus name automatically for --session */
-  if (opt_bus_names != NULL && opt_bus_names[0] == NULL)
+  if (opt_bus_names != NULL && opt_bus_names->len == 0)
     {
+      glnx_autofd int root_fd = -1;
+      g_autoptr(SrtContainerInfo) container_info = NULL;
       g_autofree gchar *instance_name = NULL;
       const char *steam_appid = _srt_get_steam_app_id ();
+      const char *prefix = NULL;
 
-      opt_bus_names = g_realloc_n (opt_bus_names, 3, sizeof (gchar *));
+      glnx_opendirat (-1, "/", FALSE, &root_fd, NULL);
+      container_info = _srt_check_container (root_fd, "/");
+
+      switch (server->purpose)
+        {
+          case PURPOSE_HOST:
+            if (srt_container_info_get_container_type (container_info) != SRT_CONTAINER_TYPE_NONE)
+              _srt_log_warning ("Using --host inside a container is misleading");
+
+            g_ptr_array_add (opt_bus_names, g_strdup (LAUNCHER_NAME_HOST));
+            break;
+
+          case PURPOSE_ALONGSIDE_STEAM:
+            if (srt_container_info_get_container_type (container_info) == SRT_CONTAINER_TYPE_PRESSURE_VESSEL)
+              _srt_log_warning ("Using --alongside-steam inside pressure-vessel is misleading");
+
+            if (steam_appid == NULL)
+              g_ptr_array_add (opt_bus_names, g_strdup (LAUNCHER_NAME_OUTSIDE));
+            else
+              prefix = LAUNCHER_OUTSIDE_APP_PREFIX;
+
+            break;
+
+          case PURPOSE_INSIDE_APP:
+          case PURPOSE_UNSPECIFIED:
+          default:
+            prefix = LAUNCHER_INSIDE_APP_PREFIX;
+        }
 
       if (steam_appid == NULL)
         steam_appid = "0";
 
-      opt_bus_names[0] = g_strdup_printf ("com.steampowered.App%s", steam_appid);
-
-      /* Force it to be a valid bus name if necessary */
-      if (G_UNLIKELY (!g_dbus_is_name (opt_bus_names[0])))
+      if (prefix != NULL)
         {
-          char *p;
+          g_autofree gchar *per_app_name = NULL;
 
-          for (p = opt_bus_names[0] + strlen ("com.steampowered.App");
-               *p != '\0';
-               p++)
+          per_app_name = g_strdup_printf ("%s%s", prefix, steam_appid);
+
+          /* Force it to be a valid bus name if necessary */
+          if (G_UNLIKELY (!g_dbus_is_name (per_app_name)))
             {
-              if (!g_ascii_isalnum (*p))
-                *p = '_';
+              char *p;
 
-              if (p - opt_bus_names[0] > 255)
+              for (p = per_app_name + strlen (prefix); *p != '\0'; p++)
                 {
-                  *p = '\0';
-                  break;
+                  if (!g_ascii_isalnum (*p))
+                    *p = '_';
+
+                  if (p - per_app_name > 255)
+                    {
+                      *p = '\0';
+                      break;
+                    }
                 }
             }
+
+          g_ptr_array_add (opt_bus_names, g_steal_pointer (&per_app_name));
         }
 
+      g_assert (opt_bus_names->len > 0);
       instance_name = g_strdup_printf ("%s.Instance%u",
-                                       opt_bus_names[0],
+                                       (const char *) g_ptr_array_index (opt_bus_names,
+                                                                         opt_bus_names->len - 1),
                                        (unsigned int) getpid ());
 
       if (G_LIKELY (g_dbus_is_name (instance_name)))
-        opt_bus_names[1] = g_steal_pointer (&instance_name);
+        g_ptr_array_add (opt_bus_names, g_steal_pointer (&instance_name));
+    }
+
+  if (opt_bus_names != NULL)
+    {
+      g_ptr_array_add (opt_bus_names, NULL);
+      bus_names = (const char * const *) opt_bus_names->pdata;
     }
 
   if (!_srt_portal_listener_check_socket_arguments (server->listener,
-                                                    (const char * const *) opt_bus_names,
+                                                    bus_names,
                                                     opt_socket,
                                                     opt_socket_directory,
                                                     error))
@@ -1681,7 +1831,7 @@ main (int argc,
    * If that has happened, then pv_launcher_server_finish_startup()
    * will already have been called before this returns. */
   if (!_srt_portal_listener_listen (server->listener,
-                                    (const char * const *) opt_bus_names,
+                                    bus_names,
                                     flags,
                                     opt_socket,
                                     opt_socket_directory,
@@ -1697,7 +1847,7 @@ out:
   if (local_error != NULL)
     _srt_log_failure ("%s", local_error->message);
 
-  g_strfreev (opt_bus_names);
+  g_clear_pointer (&opt_bus_names, g_ptr_array_unref);
   g_free (opt_socket);
   g_free (opt_socket_directory);
 

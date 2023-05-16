@@ -36,7 +36,12 @@
 #define DBUS_NAME_DBUS "org.freedesktop.DBus"
 #define DBUS_INTERFACE_DBUS DBUS_NAME_DBUS
 #define DBUS_PATH_DBUS "/org/freedesktop/DBus"
+#define DBUS_INTERFACE_PEER "org.freedesktop.DBus.Peer"
 
+#define LAUNCHER_INSIDE_APP_PREFIX "com.steampowered.App"
+#define LAUNCHER_OUTSIDE_APP_PREFIX "com.steampowered.PressureVessel.OutsideApp"
+#define LAUNCHER_NAME_HOST "com.steampowered.PressureVessel.Host"
+#define LAUNCHER_NAME_OUTSIDE "com.steampowered.PressureVessel.Outside"
 #define LAUNCHER_IFACE "com.steampowered.PressureVessel.Launcher1"
 #define LAUNCHER_PATH "/com/steampowered/PressureVessel/Launcher1"
 

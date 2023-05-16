@@ -1428,6 +1428,10 @@ class TestLauncher(BaseTest):
             ('--bus-name=com.example.Nope --info-fd=42', EX_OSERR),
             # Mutually exclusive options
             ('--socket=@/tmp/nope --session', EX_USAGE),
+            # Mutually exclusive option group
+            ('--host --inside-app', EX_USAGE),
+            ('--host --alongside-steam', EX_USAGE),
+            ('--inside-app --alongside-steam', EX_USAGE),
         ]:
             with contextlib.ExitStack() as stack:
                 args = test.split()
