@@ -26,7 +26,7 @@ steam-runtime-launch-client - client to launch processes in a container
 [**--unset-env** *VAR*]
 [**--terminate**]
 [**--verbose**]
-{**--bus-name** *NAME*|**--dbus-address** *ADDRESS*|**--socket** *SOCKET*}
+{**--bus-name** *NAME*|**--dbus-address** *ADDRESS*|**--socket** *SOCKET*|**--host**|**--inside-app** *ID*|**--alongside-steam**}
 [**--**]
 [*COMMAND* [*ARGUMENTS...*]]
 
@@ -73,6 +73,9 @@ This uses **$SHELL** if available in the container, falling back to
     the given *NAME*, which is normally assumed to be owned by
     **steam-runtime-launcher-service**.
 
+    If used more than once, each *NAME* is tried in sequence and the
+    first that is owned on the session bus will be used.
+
     As a special case, if the *NAME* is
     **org.freedesktop.Flatpak**, then it is assumed to be
     owned by the **flatpak-session-helper** per-user service, and the
@@ -89,6 +92,71 @@ This uses **$SHELL** if available in the container, falling back to
     **--sandbox-flag**, are not currently supported.
     As with **org.freedesktop.Flatpak**, the
     **--terminate** option is not allowed in this mode.
+
+**--host**
+:   Attempt to launch the *COMMAND* on the host system, similar to the
+    **--host** option of **flatpak-spawn**(1).
+    This is currently equivalent to
+    **--bus-name=com.steampowered.PressureVessel.Host** followed by
+    **--bus-name=org.freedesktop.Flatpak**, and can be combined with
+    other options that select a bus name
+    (most usefully **--host --alongside-steam**, to run a command on the host
+    system if possible or in the context of the Steam client otherwise,
+    or **--alongside-steam --host** to use the opposite fallback sequence).
+
+    The *COMMAND* will run in an unspecified execution environment which
+    will frequently change between different host operating systems and
+    over time, so this should only be used to run diagnostic commands
+    and similar things that are not part of the critical path for a game
+    to be run successfully.
+    Executables which are intended to be run like this should be compiled
+    against a glibc version that is as old as possible, and should
+    either use a relative **DT_RPATH** or **DT_RUNPATH** to find bundled
+    dependencies relative to the special token **${ORIGIN}**, or use
+    **dlopen**(3) to tolerate dependencies not being loaded successfully.
+
+    Official binary releases of the **pressure-vessel** tools are a good
+    example of this: they are compiled in the Steam Runtime 1 'scout'
+    environment, all required dependencies except for glibc are bundled
+    with the pressure-vessel tools and loaded from
+    **${ORIGIN}/../lib/x86_64-linux-gnu** using a **DT_RPATH**, and the
+    optional **sd-journal**(3) library is loaded using **dlopen**(3).
+
+**--inside-app** *ID*
+:   Attempt to launch the *COMMAND* inside a container that is running
+    Steam app ID *ID*.
+    *ID* may be **0**, for containers that are not running a Steam app.
+    This is currently equivalent to
+    **--bus-name=com.steampowered.App**_ID_, and can be combined with
+    other options that select a bus name, although this is probably not
+    practically useful.
+
+**--alongside-steam**
+:   Attempt to launch the *COMMAND* on behalf of a Steam app or game
+    that is running inside a Steam Linux Runtime container, so that
+    the *COMMAND* is run outside the container in approximately the
+    same execution environment as the script that launches the Steam client.
+    The legacy Steam Runtime 1 'scout' and Steam Runtime 1½ 'heavy' that
+    are used to run major components of the Steam client will usually
+    **not** be present in the **LD_LIBRARY_PATH** for commands run like this.
+
+    Unlike **--host**, if the Steam client was run as a Flatpak or Snap
+    application, the *COMMAND* will be run as part of that same Flatpak
+    or Snap application, but possibly in a Flatpak subsandbox environment.
+
+    This will fail if the client cannot determine its app ID or find a
+    suitable **steam-runtime-launcher-service** instance.
+    This is currently equivalent to
+    **--bus-name=com.steampowered.PressureVessel.OutsideApp**_APP_
+    followed by **--bus-name=com.steampowered.PressureVessel.Outside**,
+    and can be combined with other options that select a bus name.
+    See the description of **--host** for more details.
+
+    Similar to **--host**, the *COMMAND* will run in an unspecified
+    execution environment which will frequently change between different
+    host operating systems and over time.
+    See the description of **--host** for more details on how to compile
+    suitable executables.
 
 **--app-path** *PATH*, **--app-path=**
 :   When creating a Flatpak subsandbox, mount *PATH* as the `/app` in
@@ -137,7 +205,8 @@ This uses **$SHELL** if available in the container, falling back to
 
 **--forward-fd** *FD*
 :   Arrange for the *COMMAND* to receive file descriptor number *FD*
-    from outside the container. File descriptors 0, 1 and 2
+    from the current execution environment.
+    File descriptors 0, 1 and 2
     (standard input, standard output and standard error) are always
     forwarded.
 
@@ -271,9 +340,21 @@ Some variables affect the behaviour of **steam-runtime-launch-client**:
 :   If set to a non-empty value, it is used as the default shell when
     no *COMMAND* is provided.
 
+`SRT_LAUNCHER_SERVICE_ALONGSIDE_STEAM`
+:   If set, it is assumed to be the well-known or unique bus name of a
+    **steam-runtime-launcher-service**(1) outside the Steam Linux Runtime
+    container, used when implementing **--alongside-steam**.
+
 `SRT_LOG`
 :   A sequence of tokens separated by colons, spaces or commas
     affecting how output is recorded. See source code for details.
+
+`STEAM_COMPAT_APP_ID` (integer)
+:   Used by **--alongside-steam** to identify the Steam app ID (game ID).
+
+`SteamAppId` (integer)
+:   Used by **--alongside-steam** to identify the Steam app ID (game ID),
+    if `STEAM_COMPAT_APP_ID` is not also set.
 
 `TERM`
 :   If standard input, standard output or standard error is a terminal,
