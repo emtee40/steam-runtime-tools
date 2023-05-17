@@ -1131,6 +1131,36 @@ class TestLauncher(BaseTest):
             )
             self.assertEqual(completed.stdout, b'hello')
 
+            if mode in ('--host', '--alongside-steam', 'outside-global'):
+                argv = self.clean_up_env + set_app_id + self.launch + [
+                    mode_arg,
+                    '--',
+                    'printf', '%s', mode,
+                ]
+                logger.debug('Should be able to launch command via %r', argv)
+                completed = run_subprocess(
+                    argv,
+                    check=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=2,
+                )
+                self.assertEqual(completed.stdout, mode.encode('utf-8'))
+            elif mode != 'outside-custom' and not invalid_name:
+                logger.debug('Should be able to launch command via --inside-app')
+                completed = run_subprocess(
+                    self.clean_up_env + self.launch + [
+                        '--inside-app', unique,
+                        '--',
+                        'printf', '%s', 'inside',
+                    ],
+                    check=True,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=2,
+                )
+                self.assertEqual(completed.stdout, b'inside')
+
             proc.terminate()
             proc.wait(timeout=10)
             self.assertEqual(proc.returncode, 0)
