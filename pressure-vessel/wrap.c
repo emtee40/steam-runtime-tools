@@ -50,6 +50,7 @@
 #include "wrap-flatpak.h"
 #include "wrap-home.h"
 #include "wrap-interactive.h"
+#include "wrap-launcher.h"
 #include "wrap-setup.h"
 
 /* List of variables that are stripped down from the environment when
@@ -1100,6 +1101,14 @@ static GOptionEntry options[] =
   { NULL }
 };
 
+static gboolean
+non_empty_environment (const gchar *name)
+{
+  const gchar *value = g_getenv (name);
+
+  return (value != NULL && value[0] != '\0');
+}
+
 static Tristate
 tristate_environment (const gchar *name)
 {
@@ -1148,9 +1157,11 @@ main (int argc,
   g_autofree gchar *cwd_p_host = NULL;
   g_autofree gchar *interpreter_root = NULL;
   g_autofree gchar *private_home = NULL;
+  g_autofree gchar *launcher_outside_bus_name = NULL;
   const gchar *home;
   g_autofree gchar *tools_dir = NULL;
   g_autoptr(PvRuntime) runtime = NULL;
+  glnx_autofd int launcher_outside_ready_fd = -1;
   glnx_autofd int original_stdout = -1;
   glnx_autofd int original_stderr = -1;
   g_autoptr(GArray) pass_fds_through_adverb = g_array_new (FALSE, FALSE, sizeof (int));
@@ -1530,6 +1541,43 @@ main (int argc,
     g_warning ("Unable to set normal resource limits: %s",
                g_strerror (-result));
 
+  /* Put ourselves in the systemd scope relatively early, so that all
+   * setup processes are in that scope, and so is the s-r-launcher-service
+   * outside the actual container. */
+  if (opt_systemd_scope)
+    pv_wrap_move_into_scope (steam_app_id);
+
+  tools_dir = _srt_find_executable_dir (error);
+
+  if (tools_dir == NULL)
+    goto out;
+
+  g_debug ("Found executable directory: %s", tools_dir);
+
+  /* Run this after moving into the systemd scope, so that everything is
+   * grouped together, but otherwise as early as possible, so that it can
+   * do its setup in parallel with the rest of pv-wrap.
+   *
+   * If everything succeeds, s-r-launcher-service will exit when the exec'd
+   * bwrap process does; if not, it will exit when pv-wrap does.
+   * This is non-critical, so only warn if it fails.
+   *
+   * Only do this if the Steam client didn't already start a globally-scoped
+   * launcher-service. */
+  if (!non_empty_environment ("SRT_LAUNCHER_SERVICE_ALONGSIDE_STEAM"))
+    {
+      launcher_outside_ready_fd = pv_wrap_run_launcher_outside (log_flags,
+                                                                home, tools_dir,
+                                                                original_environ,
+                                                                &local_error);
+
+      if (launcher_outside_ready_fd < 0)
+        {
+          g_warning ("%s", local_error->message);
+          g_clear_error (&local_error);
+        }
+    }
+
   if (opt_terminal != PV_TERMINAL_TTY && !opt_devel)
     {
       int fd;
@@ -1587,13 +1635,6 @@ main (int argc,
           g_debug ("\t%" G_GSIZE_FORMAT ": %s", i, quoted);
         }
     }
-
-  tools_dir = _srt_find_executable_dir (error);
-
-  if (tools_dir == NULL)
-    goto out;
-
-  g_debug ("Found executable directory: %s", tools_dir);
 
   /* If we are in a Flatpak environment we can't use bwrap directly */
   if (is_flatpak_env)
@@ -2236,6 +2277,15 @@ main (int argc,
         goto out;
     }
 
+  if (launcher_outside_ready_fd >= 0
+      && !pv_wrap_advertise_launcher (launcher_outside_ready_fd, bwrap,
+                                      container_env, &local_error))
+    {
+      g_warning ("Unable to set up s-r-launcher-service: %s",
+                 local_error->message);
+      g_clear_error (&local_error);
+    }
+
   if (is_flatpak_env)
     {
       g_autoptr(GList) vars = NULL;
@@ -2618,9 +2668,6 @@ main (int argc,
       ret = 0;
       goto out;
     }
-
-  if (opt_systemd_scope)
-    pv_wrap_move_into_scope (steam_app_id);
 
   pv_bwrap_execve (final_argv, original_stdout, original_stderr, error);
 

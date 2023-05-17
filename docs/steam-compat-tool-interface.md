@@ -213,6 +213,25 @@ Some environment variables are set by Steam, including:
 
     Used to load the Steam Overlay.
 
+* `SRT_LAUNCHER_SERVICE_ALONGSIDE_STEAM`:
+
+    If this variable is set, then
+    `steam-runtime-launcher-service --alongside-steam --`
+    can be used as a prefix on commands to run them in approximately the
+    same execution environment that was used to run the Steam client,
+    without the Steam Runtime.
+
+    The wrapped command will run in an unspecified execution environment
+    which will frequently change between different host operating systems
+    and over time, so this should only be used to run diagnostic commands
+    and similar things that are not part of the critical path for a game
+    to be run successfully.
+    Executables which are intended to be run like this should be compiled
+    against a glibc version that is as old as possible, and should
+    either use a relative `DT_RPATH` or `DT_RUNPATH` to find bundled
+    dependencies relative to the special token `${ORIGIN}`, or use
+    **dlopen**(3) to tolerate dependencies not being loaded successfully.
+
 * `STEAM_COMPAT_APP_ID`:
 
     The decimal app-ID of the game, for example 440 for Team Fortress 2.

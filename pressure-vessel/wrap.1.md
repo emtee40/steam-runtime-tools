@@ -447,6 +447,21 @@ The following environment variables (among others) are read by
 :   A sequence of tokens separated by colons, spaces or commas
     affecting how output is recorded. See source code for details.
 
+`SRT_LAUNCHER_SERVICE_ALONGSIDE_STEAM`
+:   **pressure-vessel-wrap** sets this variable to a bus name that can be
+    passed to **steam-runtime-launch-client**(1) via its **--bus-name**
+    argument to run commands in an unspecified execution environment outside
+    the container.
+    This variable will also be used automatically by the
+    `steam-runtime-launch-client --outside` option.
+    This can be used to run diagnostic commands outside the Steam Runtime
+    environment, or in diagnostic tools and user interface frameworks such
+    as MangoHUD, SteamVR or the Steam Overlay to run commands that require
+    elevated privileges (which cannot be run inside the container).
+    This feature should not be relied on for game components, and particularly
+    not for components that require cross-compatibility between multiple host
+    operating system versions.
+
 `STEAM_COMPAT_APP_ID` (integer)
 :   Equivalent to `--steam-app-id="$STEAM_COMPAT_APP_ID"`.
 

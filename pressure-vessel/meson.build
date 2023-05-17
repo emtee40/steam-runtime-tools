@@ -153,6 +153,8 @@ pressure_vessel_wrap_lib = static_library(
     'wrap-flatpak.h',
     'wrap-home.h',
     'wrap-home.c',
+    'wrap-launcher.c',
+    'wrap-launcher.h',
     'wrap-pipewire.c',
     'wrap-pipewire.h',
     'wrap-setup.c',
