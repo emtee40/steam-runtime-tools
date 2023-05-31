@@ -257,6 +257,10 @@ main () {
         set -- env LD_PRELOAD="$saved_ld_preload" "$@"
     fi
 
+    # Don't let run.sh set itself as higher precedence than the container
+    # runtime. This lets us update steam-runtime-* more easily.
+    export PATH="/usr/bin:/bin:$runtime/amd64/bin:$runtime/amd64/usr/bin:$runtime/usr/bin"
+
     [ -z "$verbose" ] || log "Running: $runtime/run.sh $(printf '%q ' "$@")"
     exec "$runtime/run.sh" "$@"
     # This should never be reached
