@@ -866,18 +866,21 @@ srt_egl_icd_write_to_file (SrtEglIcd *self,
 
 static void
 egl_icd_load_json_cb (const char *sysroot,
+                      const SrtKnownArchitecture *arch,
                       const char *filename,
                       void *user_data)
 {
-  load_icd_from_json (SRT_TYPE_EGL_ICD, sysroot, filename, user_data);
+  load_icd_from_json (SRT_TYPE_EGL_ICD, sysroot, arch, filename, user_data);
 }
 
 static void
 egl_external_platform_load_json_cb (const char *sysroot,
+                                    const SrtKnownArchitecture *arch,
                                     const char *filename,
                                     void *user_data)
 {
-  load_icd_from_json (SRT_TYPE_EGL_EXTERNAL_PLATFORM, sysroot, filename, user_data);
+  load_icd_from_json (SRT_TYPE_EGL_EXTERNAL_PLATFORM, sysroot, arch, filename,
+                      user_data);
 }
 
 #define EGL_VENDOR_SUFFIX "glvnd/egl_vendor.d"
@@ -943,7 +946,7 @@ _srt_load_egl_things (GType which,
   /* To avoid O(n**2) performance, we build this list in reverse order,
    * then reverse it at the end. */
   GList *ret = NULL;
-  void (*loader_cb) (const char *, const char *, void *);
+  LoadJsonForeachCallback loader_cb;
   const char *filenames_var;
   const char *dirs_var;
   const char *suffix;
@@ -996,7 +999,8 @@ _srt_load_egl_things (GType which,
       g_auto(GStrv) filenames = g_strsplit (value, G_SEARCHPATH_SEPARATOR_S, -1);
 
       for (i = 0; filenames[i] != NULL; i++)
-        load_icd_from_json (which, sysroot, filenames[i], &ret);
+        load_icd_from_json (which, sysroot,
+                            NOT_ARCHITECTURE_SPECIFIC, filenames[i], &ret);
     }
   else
     {
@@ -1010,8 +1014,9 @@ _srt_load_egl_things (GType which,
         {
           g_auto(GStrv) dirs = g_strsplit (value, G_SEARCHPATH_SEPARATOR_S, -1);
 
-          load_json_dirs (sysroot, sysroot_fd, dirs, NULL, _srt_indirect_strcmp0,
-                          loader_cb, &ret);
+          load_json_dirs (sysroot, sysroot_fd,
+                          NOT_ARCHITECTURE_SPECIFIC, dirs, NULL,
+                          _srt_indirect_strcmp0, loader_cb, &ret);
         }
       else if (which == SRT_TYPE_EGL_ICD
                && g_file_test (flatpak_info, G_FILE_TEST_EXISTS)
@@ -1022,19 +1027,25 @@ _srt_load_egl_things (GType which,
           for (i = 0; multiarch_tuples[i] != NULL; i++)
             {
               g_autofree gchar *tmp = NULL;
+              const SrtKnownArchitecture *arch;
+
+              arch = _srt_architecture_get_by_tuple (multiarch_tuples[i]);
 
               /* freedesktop-sdk reconfigures the EGL loader to look here. */
               tmp = g_strdup_printf ("/usr/lib/%s/GL/" EGL_VENDOR_SUFFIX,
                                      multiarch_tuples[i]);
-              load_json_dir (sysroot, tmp, NULL, _srt_indirect_strcmp0,
-                             loader_cb, &ret);
+              load_json_dir (sysroot,
+                             arch, tmp, NULL,
+                             _srt_indirect_strcmp0, loader_cb, &ret);
             }
         }
       else
         {
-          load_json_dir (sysroot, sysconfdir, suffix,
+          load_json_dir (sysroot,
+                         NOT_ARCHITECTURE_SPECIFIC, sysconfdir, suffix,
                          _srt_indirect_strcmp0, loader_cb, &ret);
-          load_json_dir (sysroot, datadir, suffix,
+          load_json_dir (sysroot,
+                         NOT_ARCHITECTURE_SPECIFIC, datadir, suffix,
                          _srt_indirect_strcmp0, loader_cb, &ret);
         }
     }

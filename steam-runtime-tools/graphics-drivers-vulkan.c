@@ -566,10 +566,11 @@ srt_vulkan_icd_new_replace_library_path (SrtVulkanIcd *self,
 
 static void
 vulkan_icd_load_json_cb (const char *sysroot,
+                         const SrtKnownArchitecture *arch,
                          const char *filename,
                          void *user_data)
 {
-  load_icd_from_json (SRT_TYPE_VULKAN_ICD, sysroot, filename, user_data);
+  load_icd_from_json (SRT_TYPE_VULKAN_ICD, sysroot, arch, filename, user_data);
 }
 
 /*
@@ -582,19 +583,35 @@ get_vulkan_sysconfdir (void)
   return "/etc";
 }
 
-/* Reference:
+/*
+ * _srt_graphics_get_vulkan_search_paths:
+ * @sysroot: System root to search
+ * @envp: Environment variables
+ * @multiarch_tuples: (array zero-terminated=1): Multiarch tuples of interest
+ * @suffix: icd.d, implicit_layer.d or explicit_layer.d
+ * @archs_out: (out): One architecture for each item in the returned array,
+ *  or %NULL if the corresponding path is not architecture-specific;
+ *  free with g_free()
+ *
+ * Reference:
  * https://github.com/KhronosGroup/Vulkan-Loader/blob/sdk-1.2.198.1/docs/LoaderLayerInterface.md#linux-layer-discovery
  * https://github.com/KhronosGroup/Vulkan-Loader/blob/sdk-1.2.198.1/docs/LoaderDriverInterface.md#driver-discovery-on-linux
  *
  * ICDs (drivers) and loaders are currently exactly the same, except for
  * the suffix used. If they diverge in future, this function will need more
- * parameters. */
+ * parameters.
+ *
+ * Returns: (array zero-terminated=1) (transfer full) (element-type filename): A
+ *  %NULL-terminated array of paths.
+ */
 gchar **
 _srt_graphics_get_vulkan_search_paths (const char *sysroot,
                                        gchar **envp,
                                        const char * const *multiarch_tuples,
-                                       const char *suffix)
+                                       const char *suffix,
+                                       const SrtKnownArchitecture ***archs_out)
 {
+  g_autoptr(GPtrArray) archs = g_ptr_array_new ();
   GPtrArray *search_paths = g_ptr_array_new_with_free_func (g_free);
   g_auto(GStrv) dirs = NULL;
   g_autofree gchar *flatpak_info = NULL;
@@ -611,9 +628,15 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
   value = g_environ_getenv (envp, "XDG_CONFIG_HOME");
 
   if (value != NULL)
-    g_ptr_array_add (search_paths, g_build_filename (value, suffix, NULL));
+    {
+      g_ptr_array_add (search_paths, g_build_filename (value, suffix, NULL));
+      g_ptr_array_add (archs, NULL);
+    }
   else if (home != NULL)
-    g_ptr_array_add (search_paths, g_build_filename (home, ".config", suffix, NULL));
+    {
+      g_ptr_array_add (search_paths, g_build_filename (home, ".config", suffix, NULL));
+      g_ptr_array_add (archs, NULL);
+    }
 
   /* 1a. $XDG_CONFIG_DIRS or /etc/xdg */
   value = g_environ_getenv (envp, "XDG_CONFIG_DIRS");
@@ -625,13 +648,17 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
 
   dirs = g_strsplit (value, G_SEARCHPATH_SEPARATOR_S, -1);
   for (i = 0; dirs[i] != NULL; i++)
-    g_ptr_array_add (search_paths, g_build_filename (dirs[i], suffix, NULL));
+    {
+      g_ptr_array_add (search_paths, g_build_filename (dirs[i], suffix, NULL));
+      g_ptr_array_add (archs, NULL);
+    }
 
   g_clear_pointer (&dirs, g_strfreev);
 
   /* 2. SYSCONFDIR */
   value = get_vulkan_sysconfdir ();
   g_ptr_array_add (search_paths, g_build_filename (value, suffix, NULL));
+  g_ptr_array_add (archs, NULL);
 
   /* 3. EXTRASYSCONFDIR.
    * This is hard-coded in the reference loader: if its own sysconfdir
@@ -639,7 +666,10 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
    * won't trigger at the moment, because we assume the Vulkan
    * loader's sysconfdir *is* /etc.) */
   if (g_strcmp0 (value, "/etc") != 0)
-    g_ptr_array_add (search_paths, g_build_filename ("/etc", suffix, NULL));
+    {
+      g_ptr_array_add (search_paths, g_build_filename ("/etc", suffix, NULL));
+      g_ptr_array_add (archs, NULL);
+    }
 
   flatpak_info = g_build_filename (sysroot, ".flatpak-info", NULL);
 
@@ -652,23 +682,33 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
 
       for (i = 0; multiarch_tuples != NULL && multiarch_tuples[i] != NULL; i++)
         {
+          const SrtKnownArchitecture *arch;
+
+          arch = _srt_architecture_get_by_tuple (multiarch_tuples[i]);
+
           /* GL extensions */
           g_ptr_array_add (search_paths, g_build_filename ("/usr/lib",
                                                            multiarch_tuples[i],
                                                            "GL",
                                                            suffix,
                                                            NULL));
+          /* GPtrArray is not const-correct for borrowed items, so we need
+           * a cast */
+          g_ptr_array_add (archs, (void *) arch);
+
           /* Built-in Mesa stack */
           g_ptr_array_add (search_paths, g_build_filename ("/usr/lib",
                                                            multiarch_tuples[i],
                                                            suffix,
                                                            NULL));
+          g_ptr_array_add (archs, (void *) arch);
         }
 
       /* https://gitlab.com/freedesktop-sdk/freedesktop-sdk/-/merge_requests/3398 */
       g_ptr_array_add (search_paths, g_build_filename ("/usr/lib/extensions/vulkan/share",
                                                        suffix,
                                                        NULL));
+      g_ptr_array_add (archs, NULL);
     }
 
   /* 4. $XDG_DATA_HOME or $HOME/.local/share.
@@ -686,13 +726,17 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
   value = g_environ_getenv (envp, "XDG_DATA_HOME");
 
   if (value != NULL)
-    g_ptr_array_add (search_paths, g_build_filename (value, suffix, NULL));
+    {
+      g_ptr_array_add (search_paths, g_build_filename (value, suffix, NULL));
+      g_ptr_array_add (archs, NULL);
+    }
 
   /* When steam-for-linux#8337 has been fixed, this should become an 'else if' */
   if (home != NULL)
     {
       g_ptr_array_add (search_paths,
                        g_build_filename (home, ".local", "share", suffix, NULL));
+      g_ptr_array_add (archs, NULL);
 
       if (value != NULL)
         {
@@ -702,11 +746,15 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
           const char *in_fallback;
 
           g_assert (search_paths->len > 2);
+          g_assert (search_paths->len == archs->len);
           in_xdh = search_paths->pdata[search_paths->len - 2];
           in_fallback = search_paths->pdata[search_paths->len - 1];
 
           if (_srt_fstatat_is_same_file (-1, in_xdh, -1, in_fallback))
-            g_ptr_array_remove_index (search_paths, search_paths->len - 1);
+            {
+              g_ptr_array_remove_index (search_paths, search_paths->len - 1);
+              g_ptr_array_remove_index (archs, archs->len - 1);
+            }
         }
     }
 
@@ -720,7 +768,15 @@ _srt_graphics_get_vulkan_search_paths (const char *sysroot,
 
   dirs = g_strsplit (value, G_SEARCHPATH_SEPARATOR_S, -1);
   for (i = 0; dirs[i] != NULL; i++)
-    g_ptr_array_add (search_paths, g_build_filename (dirs[i], suffix, NULL));
+    {
+      g_ptr_array_add (search_paths, g_build_filename (dirs[i], suffix, NULL));
+      g_ptr_array_add (archs, NULL);
+    }
+
+  g_assert (search_paths->len == archs->len);
+
+  if (archs_out != NULL)
+    *archs_out = (const SrtKnownArchitecture **) g_ptr_array_free (g_steal_pointer (&archs), FALSE);
 
   g_ptr_array_add (search_paths, NULL);
 
@@ -785,7 +841,8 @@ _srt_load_vulkan_icds (const char *helpers_path,
       g_debug ("Vulkan driver search path overridden to: %s", value);
 
       for (i = 0; filenames[i] != NULL; i++)
-        load_icd_from_json (SRT_TYPE_VULKAN_ICD, sysroot, filenames[i], &ret);
+        load_icd_from_json (SRT_TYPE_VULKAN_ICD, sysroot,
+                            NOT_ARCHITECTURE_SPECIFIC, filenames[i], &ret);
 
       g_strfreev (filenames);
     }
@@ -793,11 +850,13 @@ _srt_load_vulkan_icds (const char *helpers_path,
     {
       const gchar *add;
       g_auto(GStrv) search_paths = NULL;
+      g_autofree const SrtKnownArchitecture **archs = NULL;
 
       add = g_environ_getenv (envp, "VK_ADD_DRIVER_FILES");
       search_paths = _srt_graphics_get_vulkan_search_paths (sysroot, envp,
                                                             multiarch_tuples,
-                                                            _SRT_GRAPHICS_VULKAN_ICD_SUFFIX);
+                                                            _SRT_GRAPHICS_VULKAN_ICD_SUFFIX,
+                                                            &archs);
 
       if (add != NULL)
         {
@@ -806,12 +865,15 @@ _srt_load_vulkan_icds (const char *helpers_path,
           g_debug ("Vulkan additional driver search path: %s", add);
 
           for (i = 0; filenames[i] != NULL; i++)
-            load_icd_from_json (SRT_TYPE_VULKAN_ICD, sysroot, filenames[i], &ret);
+            load_icd_from_json (SRT_TYPE_VULKAN_ICD, sysroot,
+                                NOT_ARCHITECTURE_SPECIFIC, filenames[i],
+                                &ret);
         }
 
       g_debug ("Using normal Vulkan driver search path");
-      load_json_dirs (sysroot, sysroot_fd, search_paths, NULL, READDIR_ORDER,
-                      vulkan_icd_load_json_cb, &ret);
+      load_json_dirs (sysroot, sysroot_fd,
+                      archs, search_paths, NULL,
+                      READDIR_ORDER, vulkan_icd_load_json_cb, &ret);
     }
 
   if (!(check_flags & SRT_CHECK_FLAGS_SKIP_SLOW_CHECKS))
@@ -1287,7 +1349,8 @@ _vulkan_layer_parse_json_environment_field (const gchar *member_name,
 }
 
 static SrtVulkanLayer *
-vulkan_layer_parse_json (const gchar *path,
+vulkan_layer_parse_json (const SrtKnownArchitecture *arch,
+                         const gchar *path,
                          const gchar *file_format_version,
                          JsonObject *json_layer)
 {
@@ -1487,6 +1550,7 @@ vulkan_layer_parse_json (const gchar *path,
  */
 static GList *
 load_vulkan_layer_json (const gchar *sysroot,
+                        const SrtKnownArchitecture *arch,
                         const gchar *path)
 {
   g_autoptr(GError) error = NULL;
@@ -1588,6 +1652,8 @@ load_vulkan_layer_json (const gchar *sysroot,
       length = json_array_get_length (json_layers);
       for (i = 0; i < length; i++)
         {
+          SrtVulkanLayer *layer;
+
           json_layer = json_array_get_object_element (json_layers, i);
           if (json_layer == NULL)
             {
@@ -1601,12 +1667,15 @@ load_vulkan_layer_json (const gchar *sysroot,
               g_clear_error (&error);
               continue;
             }
-          ret_list = g_list_prepend (ret_list, vulkan_layer_parse_json (path, file_format_version,
-                                                                        json_layer));
+          layer = vulkan_layer_parse_json (arch, path, file_format_version,
+                                           json_layer);
+          ret_list = g_list_prepend (ret_list, layer);
         }
     }
   else if (json_object_has_member (object, "layer"))
     {
+      SrtVulkanLayer *layer;
+
       json_layer = json_object_get_object_member (object, "layer");
       if (json_layer == NULL)
         {
@@ -1617,8 +1686,9 @@ load_vulkan_layer_json (const gchar *sysroot,
                                                              SRT_LOADABLE_ISSUES_CANNOT_LOAD,
                                                              error));
         }
-      ret_list = g_list_prepend (ret_list, vulkan_layer_parse_json (path, file_format_version,
-                                                                    json_layer));
+      layer = vulkan_layer_parse_json (arch, path, file_format_version,
+                                       json_layer);
+      ret_list = g_list_prepend (ret_list, layer);
     }
   else
     {
@@ -1635,6 +1705,7 @@ load_vulkan_layer_json (const gchar *sysroot,
 
 static void
 vulkan_layer_load_json (const char *sysroot,
+                        const SrtKnownArchitecture *arch,
                         const char *filename,
                         GList **list)
 {
@@ -1642,15 +1713,16 @@ vulkan_layer_load_json (const char *sysroot,
   g_return_if_fail (filename != NULL);
   g_return_if_fail (list != NULL);
 
-  *list = g_list_concat (load_vulkan_layer_json (sysroot, filename), *list);
+  *list = g_list_concat (load_vulkan_layer_json (sysroot, arch, filename), *list);
 }
 
 static void
 vulkan_layer_load_json_cb (const char *sysroot,
+                           const SrtKnownArchitecture *arch,
                            const char *filename,
                            void *user_data)
 {
-  vulkan_layer_load_json (sysroot, filename, user_data);
+  vulkan_layer_load_json (sysroot, arch, filename, user_data);
 }
 
 /*
@@ -1685,6 +1757,7 @@ _srt_load_vulkan_layers_extended (const char *helpers_path,
                                   SrtCheckFlags check_flags)
 {
   GList *ret = NULL;
+  g_autofree const SrtKnownArchitecture **archs = NULL;
   g_auto(GStrv) search_paths = NULL;
   const gchar *value = NULL;
   const gchar *suffix;
@@ -1707,7 +1780,9 @@ _srt_load_vulkan_layers_extended (const char *helpers_path,
     {
       g_auto(GStrv) dirs = g_strsplit (value, G_SEARCHPATH_SEPARATOR_S, -1);
       g_debug ("Vulkan explicit layer search path overridden to: %s", value);
-      load_json_dirs (sysroot, sysroot_fd, dirs, NULL, _srt_indirect_strcmp0,
+      load_json_dirs (sysroot, sysroot_fd,
+                      NOT_ARCHITECTURE_SPECIFIC, dirs, NULL,
+                      _srt_indirect_strcmp0,
                       vulkan_layer_load_json_cb, &ret);
     }
   else
@@ -1721,16 +1796,21 @@ _srt_load_vulkan_layers_extended (const char *helpers_path,
         {
           g_auto(GStrv) dirs = g_strsplit (add, G_SEARCHPATH_SEPARATOR_S, -1);
           g_debug ("Vulkan additional explicit layer search path: %s", add);
-          load_json_dirs (sysroot, sysroot_fd, dirs, NULL, _srt_indirect_strcmp0,
+          load_json_dirs (sysroot, sysroot_fd,
+                          NOT_ARCHITECTURE_SPECIFIC, dirs, NULL,
+                          _srt_indirect_strcmp0,
                           vulkan_layer_load_json_cb, &ret);
         }
 
       search_paths = _srt_graphics_get_vulkan_search_paths (sysroot, envp,
                                                             multiarch_tuples,
-                                                            suffix);
+                                                            suffix,
+                                                            &archs);
       g_debug ("Using normal Vulkan layer search path");
       g_debug ("SEARCH PATHS %s", search_paths[0]);
-      load_json_dirs (sysroot, sysroot_fd, search_paths, NULL, _srt_indirect_strcmp0,
+      load_json_dirs (sysroot, sysroot_fd,
+                      archs, search_paths, NULL,
+                      _srt_indirect_strcmp0,
                       vulkan_layer_load_json_cb, &ret);
     }
 

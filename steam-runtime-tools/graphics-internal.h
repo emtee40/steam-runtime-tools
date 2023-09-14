@@ -27,6 +27,7 @@
 #pragma once
 
 #include "steam-runtime-tools/steam-runtime-tools.h"
+#include "steam-runtime-tools/architecture-internal.h"
 #include "steam-runtime-tools/system-info-internal.h"
 #include "steam-runtime-tools/utils-internal.h"
 
@@ -337,7 +338,8 @@ G_GNUC_INTERNAL
 gchar ** _srt_graphics_get_vulkan_search_paths (const char *sysroot,
                                                 gchar **envp,
                                                 const char * const *multiarch_tuples,
-                                                const char *suffix);
+                                                const char *suffix,
+                                                const SrtKnownArchitecture ***archs_out);
 
 G_GNUC_INTERNAL
 SrtVaApiVersion _srt_va_api_driver_version (int dfd,

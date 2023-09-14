@@ -582,6 +582,7 @@ _srt_loadable_flag_duplicates (GType which,
 /*
  * load_json_dir:
  * @sysroot: (not nullable): The root directory, usually `/`
+ * @arch: (nullable): Architecture associated with @dir, or %NULL
  * @dir: A directory to search
  * @suffix: (nullable): A path to append to @dir, such as `"vulkan/icd.d"`
  * @sort: (nullable): If not %NULL, load ICDs sorted by filename in this order
@@ -590,10 +591,11 @@ _srt_loadable_flag_duplicates (GType which,
  */
 void
 load_json_dir (const char *sysroot,
+               const SrtKnownArchitecture *arch,
                const char *dir,
                const char *suffix,
                GCompareFunc sort,
-               void (*load_json_cb) (const char *, const char *, void *),
+               LoadJsonForeachCallback load_json_cb,
                void *user_data)
 {
   g_autoptr(GError) error = NULL;
@@ -656,7 +658,7 @@ load_json_dir (const char *sysroot,
 
       member = g_ptr_array_index (members, i);
       path = g_build_filename (dir, member, NULL);
-      load_json_cb (sysroot, path, user_data);
+      load_json_cb (sysroot, arch, path, user_data);
       g_free (path);
     }
 }
@@ -666,6 +668,8 @@ load_json_dir (const char *sysroot,
  * @sysroot: (not nullable): The root directory, usually `/`
  * @sysroot_fd: A file descriptor opened on @sysroot, or negative to
  *  reopen it
+ * @archs: (nullable): Array of either known architectures or %NULL, in the
+ *  same order as @search_paths
  * @search_paths: Directories to search
  * @suffix: (nullable): A path to append to @dir, such as `"vulkan/icd.d"`
  * @sort: (nullable): If not %NULL, load ICDs sorted by filename in this order
@@ -678,16 +682,17 @@ load_json_dir (const char *sysroot,
 void
 load_json_dirs (const char *sysroot,
                 int sysroot_fd,
+                const SrtKnownArchitecture * const *archs,
                 GStrv search_paths,
                 const char *suffix,
                 GCompareFunc sort,
-                void (*load_json_cb) (const char *, const char *, void *),
+                LoadJsonForeachCallback load_json_cb,
                 void *user_data)
 {
-  gchar **iter;
   g_autoptr(GHashTable) searched_set = NULL;
   g_autoptr(GError) error = NULL;
   glnx_autofd int local_sysroot_fd = -1;
+  gsize i;
 
   g_return_if_fail (sysroot != NULL);
   g_return_if_fail (load_json_cb != NULL);
@@ -706,29 +711,37 @@ load_json_dirs (const char *sysroot,
       sysroot_fd = local_sysroot_fd;
     }
 
-  for (iter = search_paths;
-       iter != NULL && *iter != NULL;
-       iter++)
+  if (search_paths == NULL)
+    return;
+
+  for (i = 0; search_paths[i] != NULL; i++)
     {
       glnx_autofd int file_fd = -1;
       g_autofree gchar *file_realpath_in_sysroot = NULL;
 
       file_fd = _srt_resolve_in_sysroot (sysroot_fd,
-                                         *iter, SRT_RESOLVE_FLAGS_NONE,
+                                         search_paths[i], SRT_RESOLVE_FLAGS_NONE,
                                          &file_realpath_in_sysroot, &error);
 
       if (file_realpath_in_sysroot == NULL)
         {
           /* Skip it if the path doesn't exist or is not reachable */
-          g_debug ("An error occurred while resolving \"%s\": %s", *iter, error->message);
+          g_debug ("An error occurred while resolving \"%s\": %s",
+                   search_paths[i], error->message);
           g_clear_error (&error);
           continue;
         }
 
       if (!g_hash_table_contains (searched_set, file_realpath_in_sysroot))
         {
+          const SrtKnownArchitecture *arch = NULL;
+
+          if (archs != NULL)
+            arch = archs[i];
+
           g_hash_table_add (searched_set, g_steal_pointer (&file_realpath_in_sysroot));
-          load_json_dir (sysroot, *iter, suffix, sort, load_json_cb, user_data);
+          load_json_dir (sysroot, arch, search_paths[i], suffix, sort,
+                         load_json_cb, user_data);
         }
       else
         {
@@ -742,6 +755,8 @@ load_json_dirs (const char *sysroot,
  * load_icd_from_json:
  * @type: %SRT_TYPE_EGL_ICD or %SRT_TYPE_EGL_EXTERNAL_PLATFORM or %SRT_TYPE_VULKAN_ICD
  * @sysroot: (not nullable): The root directory, usually `/`
+ * @arch: Architecture associated with the directory containing @filename,
+ *  or %NULL if this directory is not architecture-specific
  * @filename: The filename of the metadata
  * @list: (element-type GObject) (transfer full) (inout): Prepend the
  *  resulting #SrtEglIcd or #SrtEglExternalPlatform or #SrtVulkanIcd to this list
@@ -751,6 +766,7 @@ load_json_dirs (const char *sysroot,
 void
 load_icd_from_json (GType type,
                     const char *sysroot,
+                    const SrtKnownArchitecture *arch,
                     const char *filename,
                     GList **list)
 {

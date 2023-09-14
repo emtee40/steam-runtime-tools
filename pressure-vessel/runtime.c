@@ -7729,7 +7729,8 @@ pv_runtime_bind (PvRuntime *self,
           search_path = _srt_graphics_get_vulkan_search_paths ("/",
                                                                self->original_environ,
                                                                pv_multiarch_tuples,
-                                                               suffix);
+                                                               suffix,
+                                                               NULL);
 
           for (j = 0; search_path != NULL && search_path[j] != NULL; j++)
             {

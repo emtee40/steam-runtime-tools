@@ -27,6 +27,7 @@
 #pragma once
 
 #include "steam-runtime-tools/steam-runtime-tools.h"
+#include "steam-runtime-tools/architecture-internal.h"
 #include "steam-runtime-tools/graphics-internal.h"
 #include "steam-runtime-tools/utils-internal.h"
 
@@ -125,21 +126,35 @@ void _srt_loadable_set_library_arch (SrtLoadable *self,
  */
 #define READDIR_ORDER ((GCompareFunc) NULL)
 
+/*
+ * Pass instead of a NULL SrtKnownArchitecture * or SrtKnownArchitecture **
+ * to be more self-documenting
+ */
+#define NOT_ARCHITECTURE_SPECIFIC (NULL)
+
+typedef void (*LoadJsonForeachCallback) (const char *sysroot,
+                                         const SrtKnownArchitecture *arch,
+                                         const char *filename,
+                                         void *user_data);
+
 void load_json_dir (const char *sysroot,
+                    const SrtKnownArchitecture *arch,
                     const char *dir,
                     const char *suffix,
                     GCompareFunc sort,
-                    void (*load_json_cb) (const char *, const char *, void *),
+                    LoadJsonForeachCallback load_json_cb,
                     void *user_data);
 void load_json_dirs (const char *sysroot,
                      int sysroot_fd,
+                     const SrtKnownArchitecture * const *archs,
                      GStrv search_paths,
                      const char *suffix,
                      GCompareFunc sort,
-                     void (*load_json_cb) (const char *, const char *, void *),
+                     LoadJsonForeachCallback load_json_cb,
                      void *user_data);
 void load_icd_from_json (GType type,
                          const char *sysroot,
+                         const SrtKnownArchitecture *arch,
                          const char *filename,
                          GList **list);
 
