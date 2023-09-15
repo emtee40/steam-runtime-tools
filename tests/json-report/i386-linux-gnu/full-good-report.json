@@ -302,6 +302,7 @@
       {
         "json_path" : "/usr/share/vulkan/icd.d/amd_icd_partial.json",
         "library_path" : "/usr/lib/amdicdpartial.so",
+        "guessed_library_arch" : "64",
         "api_version" : "1.1.130",
         "issues" : [
           "api-subset"
@@ -329,6 +330,7 @@
         "api_version" : "1.2.135",
         "implementation_version": "1",
         "library_path" : "/usr/$LIB/libMangoHud.so",
+        "guessed_library_arch" : "64",
         "issues" : []
       }
     ]

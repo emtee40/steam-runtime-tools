@@ -887,6 +887,12 @@ print_layer_details (JsonBuilder *builder,
                 json_builder_set_member_name (builder, "library_arch");
                 json_builder_add_string_value (builder, library_arch);
               }
+            library_arch = srt_vulkan_layer_get_guessed_library_arch (iter->data);
+            if (library_arch != NULL)
+              {
+                json_builder_set_member_name (builder, "guessed_library_arch");
+                json_builder_add_string_value (builder, library_arch);
+              }
 
             component_layers = srt_vulkan_layer_get_component_layers (iter->data);
             _srt_json_builder_add_strv_value (builder, "component_layers",
@@ -1465,6 +1471,12 @@ main (int argc,
           if (library_arch != NULL)
             {
               json_builder_set_member_name (builder, "library_arch");
+              json_builder_add_string_value (builder, library_arch);
+            }
+          library_arch = srt_vulkan_icd_get_guessed_library_arch (icd_iter->data);
+          if (library_arch != NULL)
+            {
+              json_builder_set_member_name (builder, "guessed_library_arch");
               json_builder_add_string_value (builder, library_arch);
             }
 

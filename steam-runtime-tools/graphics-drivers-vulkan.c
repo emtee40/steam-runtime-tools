@@ -71,6 +71,7 @@ enum
   VULKAN_ICD_PROP_JSON_PATH,
   VULKAN_ICD_PROP_LIBRARY_PATH,
   VULKAN_ICD_PROP_LIBRARY_ARCH,
+  VULKAN_ICD_PROP_GUESSED_LIBRARY_ARCH,
   VULKAN_ICD_PROP_RESOLVED_LIBRARY_PATH,
   VULKAN_ICD_PROP_PORTABILITY_DRIVER,
   N_VULKAN_ICD_PROPERTIES
@@ -115,6 +116,10 @@ srt_vulkan_icd_get_property (GObject *object,
 
       case VULKAN_ICD_PROP_LIBRARY_ARCH:
         g_value_set_string (value, self->icd.library_arch);
+        break;
+
+      case VULKAN_ICD_PROP_GUESSED_LIBRARY_ARCH:
+        g_value_set_string (value, self->icd.guessed_library_arch);
         break;
 
       case VULKAN_ICD_PROP_RESOLVED_LIBRARY_PATH:
@@ -170,6 +175,11 @@ srt_vulkan_icd_set_property (GObject *object,
       case VULKAN_ICD_PROP_LIBRARY_ARCH:
         g_return_if_fail (self->icd.library_arch == NULL);
         self->icd.library_arch = g_value_dup_string (value);
+        break;
+
+      case VULKAN_ICD_PROP_GUESSED_LIBRARY_ARCH:
+        g_return_if_fail (self->icd.guessed_library_arch == NULL);
+        self->icd.guessed_library_arch = g_value_dup_string (value);
         break;
 
       case VULKAN_ICD_PROP_PORTABILITY_DRIVER:
@@ -277,6 +287,14 @@ srt_vulkan_icd_class_init (SrtVulkanIcdClass *cls)
                          G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY |
                          G_PARAM_STATIC_STRINGS);
 
+  vulkan_icd_properties[VULKAN_ICD_PROP_GUESSED_LIBRARY_ARCH] =
+    g_param_spec_string ("guessed-library-arch", "Guessed library architecture",
+                         "Architecture of the library implementing this ICD "
+                         "as guessed from an architecture-specific directory",
+                         NULL,
+                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY |
+                         G_PARAM_STATIC_STRINGS);
+
   vulkan_icd_properties[VULKAN_ICD_PROP_RESOLVED_LIBRARY_PATH] =
     g_param_spec_string ("resolved-library-path", "Resolved library path",
                          "Library implementing this ICD, expressed as a "
@@ -305,7 +323,10 @@ srt_vulkan_icd_class_init (SrtVulkanIcdClass *cls)
  * @api_version: (transfer none): the API version
  * @library_path: (transfer none): the path to the library
  * @library_arch: (transfer none) (nullable): the architecture of
- *  @library_path
+ *  @library_path as described in the JSON manifest
+ * @guessed_library_arch: (transfer none) (nullable): the architecture of
+ *  @library_path as guessed from the location where the JSON manifest
+ *  was found, usually %NULL
  * @portability_driver: Whether the ICD is a portability driver or not
  * @issues: problems with this ICD
  *
@@ -316,6 +337,7 @@ srt_vulkan_icd_new (const gchar *json_path,
                     const gchar *api_version,
                     const gchar *library_path,
                     const gchar *library_arch,
+                    const gchar *guessed_library_arch,
                     gboolean portability_driver,
                     SrtLoadableIssues issues)
 {
@@ -328,6 +350,7 @@ srt_vulkan_icd_new (const gchar *json_path,
                        "json-path", json_path,
                        "library-path", library_path,
                        "library-arch", library_arch,
+                       "guessed-library-arch", guessed_library_arch,
                        "portability-driver", portability_driver,
                        "issues", issues,
                        NULL);
@@ -450,6 +473,24 @@ srt_vulkan_icd_get_library_arch (SrtVulkanIcd *self)
 }
 
 /**
+ * srt_vulkan_icd_get_guessed_library_arch:
+ * @self: The ICD
+ *
+ * Return a string that describes the architecture of this ICD, as
+ * guessed from the location in which its JSON manifest was found.
+ * The locations of JSON manifests are usually architecture-independent,
+ * so this is normally %NULL, but can have a value when running under Flatpak.
+ *
+ * Returns: (type filename) (transfer none) (nullable): #SrtVulkanIcd:guessed-library-arch
+ */
+const gchar *
+srt_vulkan_icd_get_guessed_library_arch (SrtVulkanIcd *self)
+{
+  g_return_val_if_fail (SRT_IS_VULKAN_ICD (self), NULL);
+  return self->icd.guessed_library_arch;
+}
+
+/**
  * srt_vulkan_icd_get_issues:
  * @self: The ICD
  *
@@ -560,6 +601,7 @@ srt_vulkan_icd_new_replace_library_path (SrtVulkanIcd *self,
                              self->icd.api_version,
                              path,
                              self->icd.library_arch,
+                             self->icd.guessed_library_arch,
                              self->icd.portability_driver,
                              self->icd.issues);
 }
@@ -924,6 +966,7 @@ enum
   VULKAN_LAYER_PROP_TYPE,
   VULKAN_LAYER_PROP_LIBRARY_PATH,
   VULKAN_LAYER_PROP_LIBRARY_ARCH,
+  VULKAN_LAYER_PROP_GUESSED_LIBRARY_ARCH,
   VULKAN_LAYER_PROP_API_VERSION,
   VULKAN_LAYER_PROP_IMPLEMENTATION_VERSION,
   VULKAN_LAYER_PROP_DESCRIPTION,
@@ -974,6 +1017,10 @@ srt_vulkan_layer_get_property (GObject *object,
 
       case VULKAN_LAYER_PROP_LIBRARY_ARCH:
         g_value_set_string (value, self->layer.library_arch);
+        break;
+
+      case VULKAN_LAYER_PROP_GUESSED_LIBRARY_ARCH:
+        g_value_set_string (value, self->layer.guessed_library_arch);
         break;
 
       case VULKAN_LAYER_PROP_API_VERSION:
@@ -1042,6 +1089,11 @@ srt_vulkan_layer_set_property (GObject *object,
       case VULKAN_LAYER_PROP_LIBRARY_ARCH:
         g_return_if_fail (self->layer.library_arch == NULL);
         self->layer.library_arch = g_value_dup_string (value);
+        break;
+
+      case VULKAN_LAYER_PROP_GUESSED_LIBRARY_ARCH:
+        g_return_if_fail (self->layer.guessed_library_arch == NULL);
+        self->layer.guessed_library_arch = g_value_dup_string (value);
         break;
 
       case VULKAN_LAYER_PROP_API_VERSION:
@@ -1189,6 +1241,14 @@ srt_vulkan_layer_class_init (SrtVulkanLayerClass *cls)
                          G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY |
                          G_PARAM_STATIC_STRINGS);
 
+  vulkan_layer_properties[VULKAN_LAYER_PROP_GUESSED_LIBRARY_ARCH] =
+    g_param_spec_string ("guessed-library-arch", "Guessed library architecture",
+                         "Architecture of the library implementing this layer "
+                         "as guessed from an architecture-specific directory",
+                         NULL,
+                         G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY |
+                         G_PARAM_STATIC_STRINGS);
+
   vulkan_layer_properties[VULKAN_LAYER_PROP_API_VERSION] =
     g_param_spec_string ("api-version", "API version",
                          "The version number of the Vulkan API that the "
@@ -1230,6 +1290,9 @@ srt_vulkan_layer_class_init (SrtVulkanLayerClass *cls)
  * @library_path: (transfer none): the path to the library
  * @library_arch: (transfer none) (nullable): the architecture of the binary
  *  in @library_path
+ * @guessed_library_arch: (transfer none) (nullable): the architecture of
+ *  @library_path as guessed from the location where the JSON manifest
+ *  was found, usually %NULL
  * @api_version: (transfer none): the API version
  * @implementation_version: (transfer none): the version of the implemented
  *  layer
@@ -1249,6 +1312,7 @@ srt_vulkan_layer_new (const gchar *json_path,
                       const gchar *type,
                       const gchar *library_path,
                       const gchar *library_arch,
+                      const gchar *guessed_library_arch,
                       const gchar *api_version,
                       const gchar *implementation_version,
                       const gchar *description,
@@ -1274,6 +1338,7 @@ srt_vulkan_layer_new (const gchar *json_path,
                        "type", type,
                        "library-path", library_path,
                        "library-arch", library_arch,
+                       "guessed-library-arch", guessed_library_arch,
                        "api-version", api_version,
                        "implementation-version", implementation_version,
                        "description", description,
@@ -1354,6 +1419,7 @@ vulkan_layer_parse_json (const SrtKnownArchitecture *arch,
                          const gchar *file_format_version,
                          JsonObject *json_layer)
 {
+  g_autofree gchar *guessed_library_arch = NULL;
   const gchar *name = NULL;
   const gchar *type = NULL;
   const gchar *library_path = NULL;
@@ -1421,7 +1487,14 @@ vulkan_layer_parse_json (const SrtKnownArchitecture *arch,
       return srt_vulkan_layer_new_error (path, SRT_LOADABLE_ISSUES_CANNOT_LOAD, error);
     }
 
-  vulkan_layer = srt_vulkan_layer_new (path, name, type, library_path, library_arch,
+  if (arch != NULL && arch->sizeof_pointer > 0)
+    {
+      guessed_library_arch = g_strdup_printf ("%u", arch->sizeof_pointer * 8);
+      g_debug ("Guessed library_arch=%s for %s", guessed_library_arch, path);
+    }
+
+  vulkan_layer = srt_vulkan_layer_new (path, name, type, library_path,
+                                       library_arch, guessed_library_arch,
                                        api_version, implementation_version, description,
                                        component_layers, SRT_LOADABLE_ISSUES_NONE);
 
@@ -1856,6 +1929,7 @@ vulkan_layer_dup (SrtVulkanLayer *self)
   SrtVulkanLayer *ret = srt_vulkan_layer_new (self->layer.json_path, self->layer.name,
                                               self->layer.type, self->layer.library_path,
                                               self->layer.library_arch,
+                                              self->layer.guessed_library_arch,
                                               self->layer.api_version,
                                               self->layer.implementation_version,
                                               self->layer.description,
@@ -2025,6 +2099,24 @@ srt_vulkan_layer_get_library_arch (SrtVulkanLayer *self)
 {
   g_return_val_if_fail (SRT_IS_VULKAN_LAYER (self), NULL);
   return self->layer.library_arch;
+}
+
+/**
+ * srt_vulkan_layer_get_guessed_library_arch:
+ * @self: The Vulkan layer
+ *
+ * Return a string that describes the architecture of this layer, as
+ * guessed from the location in which its JSON manifest was found.
+ * The locations of JSON manifests are usually architecture-independent,
+ * so this is normally %NULL, but can have a value when running under Flatpak.
+ *
+ * Returns: (type filename) (transfer none) (nullable): #SrtVulkanLayer:guessed-library-arch
+ */
+const gchar *
+srt_vulkan_layer_get_guessed_library_arch (SrtVulkanLayer *self)
+{
+  g_return_val_if_fail (SRT_IS_VULKAN_LAYER (self), NULL);
+  return self->layer.guessed_library_arch;
 }
 
 /**

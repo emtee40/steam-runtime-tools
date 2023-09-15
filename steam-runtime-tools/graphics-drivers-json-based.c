@@ -40,6 +40,7 @@ srt_loadable_clear (SrtLoadable *self)
   g_clear_pointer (&self->json_path, g_free);
   g_clear_pointer (&self->library_path, g_free);
   g_clear_pointer (&self->library_arch, g_free);
+  g_clear_pointer (&self->guessed_library_arch, g_free);
   g_clear_pointer (&self->file_format_version, g_free);
   g_clear_pointer (&self->name, g_free);
   g_clear_pointer (&self->type, g_free);
@@ -773,6 +774,7 @@ load_icd_from_json (GType type,
   g_autoptr(JsonParser) parser = NULL;
   g_autofree gchar *canon = NULL;
   g_autofree gchar *path = NULL;
+  g_autofree gchar *guessed_library_arch = NULL;
   g_autoptr(GError) error = NULL;
   /* These are all borrowed from the parser */
   JsonNode *node;
@@ -891,6 +893,14 @@ load_icd_from_json (GType type,
   if (type == SRT_TYPE_VULKAN_ICD)
     {
       library_arch = _srt_json_object_get_string_member (icd_object, "library_arch");
+
+      if (arch != NULL && arch->sizeof_pointer > 0)
+        {
+          guessed_library_arch = g_strdup_printf ("%u", arch->sizeof_pointer * 8);
+          g_debug ("Guessed library_arch=%s for %s",
+                   guessed_library_arch, filename);
+        }
+
       api_version = _srt_json_object_get_string_member (icd_object, "api_version");
       if (api_version == NULL)
         {
@@ -920,12 +930,16 @@ load_icd_from_json (GType type,
 out:
   if (type == SRT_TYPE_VULKAN_ICD)
     {
+      SrtVulkanIcd *icd;
+
       if (error == NULL)
-        *list = g_list_prepend (*list, srt_vulkan_icd_new (filename, api_version,
-                                                           library_path, library_arch,
-                                                           portability_driver, issues));
+        icd = srt_vulkan_icd_new (filename, api_version, library_path,
+                                  library_arch, guessed_library_arch,
+                                  portability_driver, issues);
       else
-        *list = g_list_prepend (*list, srt_vulkan_icd_new_error (filename, issues, error));
+        icd = srt_vulkan_icd_new_error (filename, issues, error);
+
+      *list = g_list_prepend (*list, icd);
     }
   else if (type == SRT_TYPE_EGL_ICD)
     {

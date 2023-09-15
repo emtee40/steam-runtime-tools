@@ -2572,6 +2572,7 @@ typedef struct
   const gchar *json_path;
   const gchar *library_path;
   const gchar *library_arch;
+  const gchar *guessed_library_arch;
   const gchar *api_version;
   SrtLoadableIssues issues;
   const gchar *error_domain;
@@ -2589,6 +2590,7 @@ typedef struct
   const gchar *implementation_version;
   const gchar *library_path;
   const gchar *library_arch;
+  const gchar *guessed_library_arch;
   SrtLoadableIssues issues;
   const gchar *error_domain;
   const gchar *error_message;
@@ -2891,6 +2893,7 @@ static JsonTest json_test[] =
       {
         .json_path = "/usr/share/vulkan/icd.d/amd_icd_partial.json",
         .library_path = "/usr/lib/amdicdpartial.so",
+        .guessed_library_arch = "64",
         .api_version = "1.1.130",
         .issues = SRT_LOADABLE_ISSUES_API_SUBSET,
       },
@@ -2918,6 +2921,7 @@ static JsonTest json_test[] =
         .type = "GLOBAL",
         .api_version = "1.2.135",
         .implementation_version = "1",
+        .guessed_library_arch = "64",
         .library_path = "/usr/$LIB/libMangoHud.so",
       },
     },

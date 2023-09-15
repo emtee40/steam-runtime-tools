@@ -303,6 +303,7 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
               const gchar *type = NULL;
               const gchar *description = NULL;
               const gchar *library_path = NULL;
+              const gchar *guessed_library_arch = NULL;
               const gchar *library_arch = NULL;
               const gchar *api_version = NULL;
               const gchar *implementation_version = NULL;
@@ -352,6 +353,9 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
               library_arch = json_object_get_string_member_with_default (json_elem_obj,
                                                                          "library_arch",
                                                                          NULL);
+              guessed_library_arch = json_object_get_string_member_with_default (json_elem_obj,
+                                                                                 "guessed_library_arch",
+                                                                                 NULL);
               api_version = json_object_get_string_member_with_default (json_elem_obj,
                                                                         "api_version",
                                                                         NULL);
@@ -380,7 +384,8 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
                      (library_path == NULL && component_layers != NULL) )))
                 {
                   layer = srt_vulkan_layer_new (json_path, name, type,
-                                                library_path, library_arch,
+                                                library_path,
+                                                library_arch, guessed_library_arch,
                                                 api_version, implementation_version,
                                                 description, component_layers,
                                                 issues);
@@ -404,6 +409,7 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
                                                                                    api_version,
                                                                                    library_path,
                                                                                    library_arch,
+                                                                                   guessed_library_arch,
                                                                                    portability_driver,
                                                                                    issues));
                   else

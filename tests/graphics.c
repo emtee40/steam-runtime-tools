@@ -1540,6 +1540,8 @@ assert_vulkan_icds (const SrtObjectList *icds,
       g_assert_cmpstr (resolved, ==,
                        "/usr/lib/x86_64-mock-abi/vulkan/icd.d/../libvulkan_relative.so");
       g_assert_cmpstr (srt_vulkan_icd_get_library_arch (iter->data), ==, NULL);
+      g_assert_cmpstr (srt_vulkan_icd_get_guessed_library_arch (iter->data),
+                       ==, "64");
       g_assert_cmpint (srt_vulkan_icd_get_issues (iter->data), ==,
                        SRT_LOADABLE_ISSUES_DUPLICATED);
       g_free (resolved);
@@ -1575,6 +1577,8 @@ assert_vulkan_icds (const SrtObjectList *icds,
       g_assert_cmpstr (resolved, ==,
                        "/usr/lib/x86_64-mock-abi/vulkan/icd.d/../libvulkan_relative.so");
       g_assert_cmpstr (srt_vulkan_icd_get_library_arch (iter->data), ==, "64");
+      g_assert_cmpstr (srt_vulkan_icd_get_guessed_library_arch (iter->data),
+                       ==, NULL);
       g_assert_cmpint (srt_vulkan_icd_get_issues (iter->data), ==,
                        SRT_LOADABLE_ISSUES_DUPLICATED);
       g_free (resolved);
@@ -1592,6 +1596,8 @@ assert_vulkan_icds (const SrtObjectList *icds,
       resolved = srt_vulkan_icd_resolve_library_path (iter->data);
       g_assert_cmpstr (resolved, ==, "/usr/lib/i386-mock-abi/libvulkan_intel.so");
       g_assert_cmpstr (srt_vulkan_icd_get_library_arch (iter->data), ==, "32");
+      g_assert_cmpstr (srt_vulkan_icd_get_guessed_library_arch (iter->data),
+                       ==, NULL);
       g_assert_cmpint (srt_vulkan_icd_get_issues (iter->data), ==,
                        SRT_LOADABLE_ISSUES_NONE);
 
@@ -1858,6 +1864,7 @@ typedef struct
   const gchar *description;
   const gchar *library_path;
   const gchar *library_arch;
+  const gchar *guessed_library_arch;
   const gchar *api_version;
   const gchar *component_layers[5];
   /* This needs to be an explicit value because, if in input we had a single
@@ -2070,6 +2077,7 @@ static const VulkanLayersTest vulkan_layers_test[] =
         .name = "VK_LAYER_GLEXT_explicit",
         .description = "GL extension's explicit layer",
         .library_arch = "32",
+        .guessed_library_arch = "64",
         .library_path = "libVkLayer_GLEXT_explicit.so",
         .api_version = "1.1.73",
       },
@@ -2077,6 +2085,7 @@ static const VulkanLayersTest vulkan_layers_test[] =
       {
         .name = "VK_LAYER_RUNTIME_explicit",
         .description = "Runtime's explicit layer",
+        .guessed_library_arch = "64",
         .library_path = "libVkLayer_RUNTIME_explicit.so",
         .api_version = "1.1.73",
       },
@@ -2095,12 +2104,14 @@ static const VulkanLayersTest vulkan_layers_test[] =
         .name = "VK_LAYER_GLEXT_implicit",
         .description = "GL extension's implicit layer",
         .library_path = "/usr/$LIB/GL/implicit/libLayer.so",
+        .guessed_library_arch = "64",
         .api_version = "1.2.135",
       },
       /* /usr/lib/x86_64-mock-abi/vulkan/implicit_layer.d/runtime.json */
       {
         .name = "VK_LAYER_RUNTIME_implicit",
         .description = "Runtime's implicit layer",
+        .guessed_library_arch = "64",
         .library_path = "/usr/$LIB/implicit/libLayer.so",
         .api_version = "1.2.135",
       },
@@ -2143,6 +2154,8 @@ _test_layer_values (SrtVulkanLayer *layer,
                     srt_vulkan_layer_get_library_path (layer));
   g_assert_cmpstr (test->library_arch, ==,
                     srt_vulkan_layer_get_library_arch (layer));
+  g_assert_cmpstr (test->guessed_library_arch, ==,
+                    srt_vulkan_layer_get_guessed_library_arch (layer));
   g_assert_cmpstr (test->api_version, ==,
                     srt_vulkan_layer_get_api_version (layer));
   g_assert_cmpint (test->issues, ==, srt_vulkan_layer_get_issues (layer));
