@@ -899,6 +899,10 @@ load_icd_from_json (GType type,
           guessed_library_arch = g_strdup_printf ("%u", arch->sizeof_pointer * 8);
           g_debug ("Guessed library_arch=%s for %s",
                    guessed_library_arch, filename);
+
+          if (library_arch != NULL
+              && strcmp (guessed_library_arch, library_arch) != 0)
+            issues |= SRT_LOADABLE_ISSUES_UNEXPECTED_ARCHITECTURE;
         }
 
       api_version = _srt_json_object_get_string_member (icd_object, "api_version");

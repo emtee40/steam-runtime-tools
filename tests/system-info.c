@@ -2895,7 +2895,7 @@ static JsonTest json_test[] =
         .library_path = "/usr/lib/amdicdpartial.so",
         .guessed_library_arch = "64",
         .api_version = "1.1.130",
-        .issues = SRT_LOADABLE_ISSUES_API_SUBSET,
+        .issues = SRT_LOADABLE_ISSUES_API_SUBSET | SRT_LOADABLE_ISSUES_UNEXPECTED_ARCHITECTURE,
       },
     },
 

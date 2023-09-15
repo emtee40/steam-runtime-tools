@@ -2080,6 +2080,7 @@ static const VulkanLayersTest vulkan_layers_test[] =
         .guessed_library_arch = "64",
         .library_path = "libVkLayer_GLEXT_explicit.so",
         .api_version = "1.1.73",
+        .issues = SRT_LOADABLE_ISSUES_UNEXPECTED_ARCHITECTURE,
       },
       /* /usr/lib/x86_64-mock-abi/vulkan/explicit_layer.d/runtime.json */
       {

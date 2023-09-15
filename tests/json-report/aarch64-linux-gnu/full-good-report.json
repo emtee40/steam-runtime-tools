@@ -211,7 +211,8 @@
         "guessed_library_arch" : "64",
         "api_version" : "1.1.130",
         "issues" : [
-          "api-subset"
+          "api-subset",
+          "unexpected-architecture"
         ]
       }
     ],

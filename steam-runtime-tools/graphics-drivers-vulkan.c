@@ -1438,6 +1438,7 @@ vulkan_layer_parse_json (const SrtKnownArchitecture *arch,
   guint array_length;
   gsize i;
   GList *l;
+  SrtLoadableIssues issues = SRT_LOADABLE_ISSUES_NONE;
 
   g_return_val_if_fail (path != NULL, NULL);
   g_return_val_if_fail (file_format_version != NULL, NULL);
@@ -1491,12 +1492,16 @@ vulkan_layer_parse_json (const SrtKnownArchitecture *arch,
     {
       guessed_library_arch = g_strdup_printf ("%u", arch->sizeof_pointer * 8);
       g_debug ("Guessed library_arch=%s for %s", guessed_library_arch, path);
+
+      if (library_arch != NULL
+          && strcmp (guessed_library_arch, library_arch) != 0)
+        issues |= SRT_LOADABLE_ISSUES_UNEXPECTED_ARCHITECTURE;
     }
 
   vulkan_layer = srt_vulkan_layer_new (path, name, type, library_path,
                                        library_arch, guessed_library_arch,
                                        api_version, implementation_version, description,
-                                       component_layers, SRT_LOADABLE_ISSUES_NONE);
+                                       component_layers, issues);
 
   vulkan_layer->layer.file_format_version = g_strdup (file_format_version);
 

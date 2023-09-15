@@ -124,6 +124,9 @@ typedef enum
  *  same name
  * @SRT_LOADABLE_ISSUES_API_SUBSET: This driver is not fully compliant with
  *  the API spec, for example a Vulkan 1.3 portability driver
+ * @SRT_LOADABLE_ISSUES_UNEXPECTED_ARCHITECTURE: This driver is marked as
+ *  belonging to an architecture that is not consistent with the directory
+ *  in which it was found
  *
  * A bitfield with flags representing problems with the loadables, or
  * %SRT_LOADABLE_ISSUES_NONE (which is numerically zero) if no problems
@@ -139,6 +142,7 @@ typedef enum
   SRT_LOADABLE_ISSUES_CANNOT_LOAD = (1 << 2),
   SRT_LOADABLE_ISSUES_DUPLICATED = (1 << 3),
   SRT_LOADABLE_ISSUES_API_SUBSET = (1 << 4),
+  SRT_LOADABLE_ISSUES_UNEXPECTED_ARCHITECTURE = (1 << 5),
 } SrtLoadableIssues;
 
 /**
