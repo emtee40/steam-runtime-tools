@@ -4689,6 +4689,7 @@ setup_json_manifest (PvRuntime *self,
   g_autofree gchar *json_basename = NULL;
   const char *json_in_provider = NULL;
   const char *library_arch = NULL;
+  const char *guessed_library_arch = NULL;
   gsize i;
 
   g_return_val_if_fail (self->provider != NULL, FALSE);
@@ -4702,6 +4703,7 @@ setup_json_manifest (PvRuntime *self,
       loaded = srt_vulkan_layer_check_error (layer, NULL);
       json_in_provider = srt_vulkan_layer_get_json_path (layer);
       library_arch = srt_vulkan_layer_get_library_arch (layer);
+      guessed_library_arch = srt_vulkan_layer_get_guessed_library_arch (layer);
     }
   else if (SRT_IS_VULKAN_ICD (details->icd))
     {
@@ -4709,6 +4711,7 @@ setup_json_manifest (PvRuntime *self,
       loaded = srt_vulkan_icd_check_error (icd, NULL);
       json_in_provider = srt_vulkan_icd_get_json_path (icd);
       library_arch = srt_vulkan_icd_get_library_arch (icd);
+      guessed_library_arch = srt_vulkan_icd_get_guessed_library_arch (icd);
     }
   else if (SRT_IS_EGL_ICD (details->icd))
     {
@@ -4768,8 +4771,26 @@ setup_json_manifest (PvRuntime *self,
               continue;
             }
         }
+      else if (guessed_library_arch != NULL)
+        {
+          if (!g_str_equal (guessed_library_arch, arch_bits))
+            {
+              g_debug ("Skipping %s because guessed library_arch from manifest location is %s != %s",
+                       tuple, library_arch, arch_bits);
+              continue;
+            }
+        }
 
       if (details->kinds[i] == ICD_KIND_ABSOLUTE)
+#if 0
+          /* TODO: This doesn't actually work: code below assumes that
+           * details->paths_in_container[i] != NULL, which is only true
+           * for ABSOLUTE. For the other cases, we want to skip NONEXISTENT,
+           * and duplicate the layer/ICD to set a non-trivial library_arch
+           * instead of swapping its library_path for the others. */
+          || library_arch != NULL
+          || guessed_library_arch != NULL)
+#endif
         {
           g_autofree gchar *write_to_file = NULL;
           g_autofree gchar *write_to_dir = NULL;
