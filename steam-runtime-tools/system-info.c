@@ -2072,8 +2072,8 @@ srt_system_info_set_sysroot (SrtSystemInfo *self,
                        &self->sysroot_fd,
                        &local_error))
     {
-      g_debug ("Unable to open sysroot %s: %s",
-               self->sysroot, local_error->message);
+      g_warning ("Unable to open sysroot %s: %s",
+                 self->sysroot, local_error->message);
     }
 }
 
