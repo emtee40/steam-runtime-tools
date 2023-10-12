@@ -3647,14 +3647,6 @@ bind_runtime_ld_so (PvRuntime *self,
        * interpreter root. */
       const gchar *mutable_cache_path = MUTABLE_LDSO_DIR "/ld.so.cache";
       const gchar *mutable_conf_path = MUTABLE_LDSO_DIR "/ld.so.conf";
-      /* The absolute path that will be loaded by processes inside the
-       * container, as seen by bwrap in /oldroot (so in particular it
-       * has the interpreter root prefix if necessary). */
-      const gchar *canonical_cache_in_target;
-      const gchar *canonical_conf_in_target;
-      /* mutable_*_path as seen by bwrap in /newroot */
-      const gchar *mutable_cache_in_target;
-      const gchar *mutable_conf_in_target;
       /* The locations where we will bind-mount the runtime's
        * ld.so.cache/.conf, as seen by bwrap in /newroot */
       const gchar *runtime_cache_in_target;
@@ -3686,10 +3678,6 @@ bind_runtime_ld_so (PvRuntime *self,
        * Otherwise, they're the same as for the non-FEX code path, below. */
       if (self->flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT)
         {
-          canonical_cache_in_target = PV_RUNTIME_PATH_INTERPRETER_ROOT "/etc/ld.so.cache";
-          canonical_conf_in_target = PV_RUNTIME_PATH_INTERPRETER_ROOT "/etc/ld.so.conf";
-          mutable_cache_in_target = PV_RUNTIME_PATH_INTERPRETER_ROOT MUTABLE_LDSO_DIR "/ld.so.cache";
-          mutable_conf_in_target = PV_RUNTIME_PATH_INTERPRETER_ROOT MUTABLE_LDSO_DIR "/ld.so.conf";
           runtime_cache_in_target = PV_RUNTIME_PATH_INTERPRETER_ROOT MUTABLE_LDSO_DIR "/runtime-ld.so.cache";
           runtime_conf_in_target = PV_RUNTIME_PATH_INTERPRETER_ROOT MUTABLE_LDSO_DIR "/runtime-ld.so.conf";
 
@@ -3706,10 +3694,6 @@ bind_runtime_ld_so (PvRuntime *self,
         }
       else
         {
-          canonical_cache_in_target = "/etc/ld.so.cache";
-          canonical_conf_in_target = "/etc/ld.so.conf";
-          mutable_cache_in_target = MUTABLE_LDSO_DIR "/ld.so.cache";
-          mutable_conf_in_target = MUTABLE_LDSO_DIR "/ld.so.conf";
           runtime_cache_in_target = MUTABLE_LDSO_DIR "/runtime-ld.so.cache";
           runtime_conf_in_target = MUTABLE_LDSO_DIR "/runtime-ld.so.conf";
 
@@ -3718,23 +3702,38 @@ bind_runtime_ld_so (PvRuntime *self,
                                   NULL);
         }
 
+      const struct
+      {
+        const char *target;
+        const char *dest;
+      } symlinks[] =
+      {
+          /* We put the ld.so.cache somewhere that we can
+           * overwrite from inside the container by
+           * replacing the symlink. */
+          { mutable_cache_path, "/etc/ld.so.cache" },
+          /* ... and the same for its configuration */
+          { mutable_conf_path, "/etc/ld.so.conf" },
+
+          /* Initially it's a symlink to the runtime's
+           * version and we rely on LD_LIBRARY_PATH
+           * for our overrides, but -adverb will
+           * overwrite this symlink. */
+          { "runtime-ld.so.cache", MUTABLE_LDSO_DIR "/ld.so.cache" },
+          { "runtime-ld.so.conf", MUTABLE_LDSO_DIR "/ld.so.conf" },
+      };
+
+      for (i = 0; i < G_N_ELEMENTS (symlinks); i++)
+        {
+          if (!pv_runtime_make_symlink_in_container (self, bwrap,
+                                                     symlinks[i].target,
+                                                     symlinks[i].dest,
+                                                     PV_RUNTIME_EMULATION_ROOTS_INTERPRETER_ONLY,
+                                                     error))
+            return FALSE;
+        }
+
       flatpak_bwrap_add_args (bwrap,
-                              /* We put the ld.so.cache somewhere that we can
-                              * overwrite from inside the container by
-                              * replacing the symlink. */
-                              "--symlink",
-                              mutable_cache_path, canonical_cache_in_target,
-                              /* ... and the same for its configuration */
-                              "--symlink",
-                              mutable_conf_path, canonical_conf_in_target,
-
-                              /* Initially it's a symlink to the runtime's
-                              * version and we rely on LD_LIBRARY_PATH
-                              * for our overrides, but -adverb will
-                              * overwrite this symlink. */
-                              "--symlink", "runtime-ld.so.cache", mutable_cache_in_target,
-                              "--symlink", "runtime-ld.so.conf", mutable_conf_in_target,
-
                               /* Put the runtime's version in place too. */
                               "--ro-bind", ld_so_cache_on_host, runtime_cache_in_target,
                               "--ro-bind", ld_so_conf_on_host, runtime_conf_in_target,
