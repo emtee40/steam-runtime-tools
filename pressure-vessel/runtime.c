@@ -2378,6 +2378,8 @@ pv_runtime_provide_container_access (PvRuntime *self,
       g_mkdir (self->container_access, 0700);
 
       self->container_access_adverb = flatpak_bwrap_new (NULL);
+      /* By the time we get here, we know we are not using an interpreter
+       * root, so it's OK to use --ro-bind directly */
       flatpak_bwrap_add_args (self->container_access_adverb,
                               self->bubblewrap,
                               "--ro-bind", "/", "/",
@@ -2397,6 +2399,8 @@ pv_runtime_provide_container_access (PvRuntime *self,
                               "etc", NULL);
       etc_dest = g_build_filename (self->container_access,
                                    "etc", NULL);
+      /* By the time we get here, we know we are not using an interpreter
+       * root, so it's OK to use --ro-bind directly */
       flatpak_bwrap_add_args (self->container_access_adverb,
                               "--ro-bind", etc, etc_dest,
                               NULL);
@@ -3154,6 +3158,7 @@ bind_gfx_provider (PvRuntime *self,
       in_host = g_build_filename (self->provider->path_in_host_ns,
                                   "etc", NULL);
       in_container = g_build_filename (mount_point, "etc", NULL);
+      /* TODO: Caller handles interpreter root use */
       flatpak_bwrap_add_args (bwrap,
                               "--ro-bind", in_host, in_container,
                               NULL);
@@ -3342,6 +3347,7 @@ bind_runtime_base (PvRuntime *self,
       /* Symlinks in the FEX-Emu rootfs are resolved as if it was
        * chrooted into that rootfs, so the graphics-stack provider needs
        * to exist inside the rootfs too. */
+      /* TODO: Push this down into bind_gfx_provider? */
       if (self->flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT
           && !bind_gfx_provider (self, bwrap,
                                  PV_RUNTIME_PATH_INTERPRETER_ROOT,
@@ -3417,6 +3423,7 @@ bind_runtime_base (PvRuntime *self,
               /* We will run bwrap in the host system, so translate the path
                * if necessary */
               g_autofree gchar *on_host = pv_current_namespace_path_to_host_path (full);
+              /* TODO: Do this in both roots if appropriate */
               flatpak_bwrap_add_args (bwrap, "--ro-bind", on_host, dest, NULL);
             }
         }
@@ -3428,6 +3435,7 @@ bind_runtime_base (PvRuntime *self,
   if (_srt_file_test_in_sysroot (self->host_in_current_namespace, self->host_fd,
                                  "/etc/machine-id", G_FILE_TEST_EXISTS))
     {
+      /* TODO: Do this in both roots if appropriate */
       flatpak_bwrap_add_args (bwrap,
                               "--ro-bind", "/etc/machine-id", "/etc/machine-id",
                               NULL);
@@ -3440,6 +3448,7 @@ bind_runtime_base (PvRuntime *self,
                                       "/var/lib/dbus/machine-id",
                                       G_FILE_TEST_EXISTS))
     {
+      /* TODO: Do this in both roots if appropriate */
       flatpak_bwrap_add_args (bwrap,
                               "--ro-bind", "/var/lib/dbus/machine-id",
                               "/etc/machine-id",
@@ -3461,6 +3470,7 @@ bind_runtime_base (PvRuntime *self,
 
       if (_srt_file_test_in_sysroot (self->host_in_current_namespace, self->host_fd,
                                      item, G_FILE_TEST_EXISTS))
+        /* TODO: Do this in both roots if appropriate */
         flatpak_bwrap_add_args (bwrap,
                                 "--ro-bind", item, item,
                                 NULL);
@@ -3499,6 +3509,7 @@ bind_runtime_base (PvRuntime *self,
 
               host_path = g_build_filename (self->provider->path_in_host_ns,
                                             path_in_provider, NULL);
+              /* NOTE it is correct to only do this for the interpreter root */
               flatpak_bwrap_add_args (bwrap,
                                       "--ro-bind", host_path, dest,
                                       NULL);
@@ -3735,6 +3746,7 @@ bind_runtime_ld_so (PvRuntime *self,
 
       flatpak_bwrap_add_args (bwrap,
                               /* Put the runtime's version in place too. */
+                              /* NOTE It is correct to only do this for the interpreter root */
                               "--ro-bind", ld_so_cache_on_host, runtime_cache_in_target,
                               "--ro-bind", ld_so_conf_on_host, runtime_conf_in_target,
                               NULL);
@@ -4190,6 +4202,7 @@ pv_runtime_take_from_provider (PvRuntime *self,
                                                realpath_in_provider,
                                                NULL);
       abs_dest = g_build_filename ("/", dest_in_container, NULL);
+      /* NOTE we can assume we are not using an interpreter root here */
       flatpak_bwrap_add_args (bwrap,
                               "--ro-bind", source_in_current_ns, abs_dest,
                               NULL);
@@ -5229,6 +5242,8 @@ pv_runtime_get_ld_so (PvRuntime *self,
 
       etc = g_build_filename (self->runtime_files_on_host,
                               "etc", NULL);
+      /* By the time we get here, we know we are not using an interpreter
+       * root, so it's OK to use --ro-bind directly */
       flatpak_bwrap_add_args (temp_bwrap,
                               "--ro-bind",
                               etc,
@@ -5251,6 +5266,8 @@ pv_runtime_get_ld_so (PvRuntime *self,
                                            "etc", NULL);
           provider_etc_dest = g_build_filename (self->provider->path_in_container_ns,
                                                 "etc", NULL);
+          /* By the time we get here, we know we are not using an interpreter
+           * root, so it's OK to use --ro-bind directly */
           flatpak_bwrap_add_args (temp_bwrap,
                                   "--ro-bind",
                                   provider_etc,
@@ -7811,6 +7828,8 @@ pv_runtime_bind (PvRuntime *self,
 
       g_assert (bwrap != NULL);
 
+      /* By the time we get here, we know we are not using an interpreter
+       * root, so it's OK to use --ro-bind directly */
       flatpak_bwrap_add_args (bwrap,
                               "--ro-bind",
                               pressure_vessel_prefix_in_host_namespace,
