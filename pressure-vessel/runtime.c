@@ -3806,14 +3806,16 @@ bind_runtime_ld_so (PvRuntime *self,
   return TRUE;
 }
 
-static void
+static gboolean
 bind_runtime_finish (PvRuntime *self,
                      FlatpakExports *exports,
-                     FlatpakBwrap *bwrap)
+                     FlatpakBwrap *bwrap,
+                     GError **error)
 {
-  g_return_if_fail (PV_IS_RUNTIME (self));
-  g_return_if_fail (exports != NULL);
-  g_return_if_fail (!pv_bwrap_was_finished (bwrap));
+  g_return_val_if_fail (PV_IS_RUNTIME (self), FALSE);
+  g_return_val_if_fail (exports != NULL, FALSE);
+  g_return_val_if_fail (!pv_bwrap_was_finished (bwrap), FALSE);
+  g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
   pv_export_symlink_targets (exports, self->overrides, "overrides");
 
@@ -3858,21 +3860,27 @@ bind_runtime_finish (PvRuntime *self,
 
       if (is_reachable)
         {
-          flatpak_bwrap_add_args (bwrap,
-                                  "--symlink", target, "/etc/localtime",
-                                  NULL);
+          if (!pv_runtime_make_symlink_in_container (self, bwrap,
+                                                     target, "/etc/localtime",
+                                                     PV_RUNTIME_EMULATION_ROOTS_BOTH,
+                                                     error))
+            return FALSE;
         }
       else
         {
+          /* TODO: Should be created in the interpreter root too, if used */
           flatpak_bwrap_add_args (bwrap,
                                   "--ro-bind", "/etc/localtime", "/etc/localtime",
                                   NULL);
         }
 
+      /* TODO: Should be created in the interpreter root too, if used */
       flatpak_bwrap_add_args_data (bwrap, "timezone",
                                    timezone_content, -1, "/etc/timezone",
                                    NULL);
     }
+
+  return TRUE;
 }
 
 typedef enum
@@ -7752,8 +7760,9 @@ pv_runtime_bind (PvRuntime *self,
         return FALSE;
     }
 
-  if (bwrap != NULL)
-    bind_runtime_finish (self, exports, bwrap);
+  if (bwrap != NULL
+      && !bind_runtime_finish (self, exports, bwrap, error))
+    return FALSE;
 
   /* Make sure pressure-vessel itself is visible there. */
   if (self->mutable_sysroot != NULL)
