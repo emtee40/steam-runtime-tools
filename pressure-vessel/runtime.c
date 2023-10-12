@@ -7787,12 +7787,13 @@ pv_runtime_bind (PvRuntime *self,
                                PV_COPY_FLAGS_CHMOD_MAY_FAIL, error))
         return FALSE;
 
-      if (bwrap != NULL)
-        flatpak_bwrap_add_args (bwrap,
-                                "--symlink",
-                                "/usr/lib/pressure-vessel/from-host",
-                                "/run/pressure-vessel/pv-from-host",
-                                NULL);
+      if (bwrap != NULL
+          && !pv_runtime_make_symlink_in_container (self, bwrap,
+                                                    "/usr/lib/pressure-vessel/from-host",
+                                                    "/run/pressure-vessel/pv-from-host",
+                                                    PV_RUNTIME_EMULATION_ROOTS_BOTH,
+                                                    error))
+        return FALSE;
 
       /* FEX-Emu's transparent rewriting of paths gets quite confused
        * across a pivot_root(), making the execve() at the end of the
