@@ -3225,6 +3225,14 @@ bind_runtime_base (PvRuntime *self,
 
   if (self->flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT)
     {
+      static const char * const needed_in_real_root[] =
+      {
+        "/etc/alternatives",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.conf",
+        "/etc/ld.so.conf.d",
+      };
+
       /* If we're in an emulator like FEX-Emu, we need to use the host
        * OS's /usr as our real root directory, and set the runtime up
        * in a different directory. */
@@ -3236,12 +3244,19 @@ bind_runtime_base (PvRuntime *self,
        * and so on. For now, we only support host OSs that use the
        * interoperable path; OS-specific variant paths like the ones in
        * ClearLinux and Exherbo could be added later if required. */
-      flatpak_bwrap_add_args (bwrap,
-                              "--symlink", "/run/host/etc/alternatives", "/etc/alternatives",
-                              "--symlink", "/run/host/etc/ld.so.cache", "/etc/ld.so.cache",
-                              "--symlink", "/run/host/etc/ld.so.conf", "/etc/ld.so.conf",
-                              "--symlink", "/run/host/etc/ld.so.conf.d", "/etc/ld.so.conf.d",
-                              NULL);
+      for (i = 0; i < G_N_ELEMENTS (needed_in_real_root); i++)
+        {
+          const char *path = needed_in_real_root[i];
+          g_autofree char *target = g_build_filename ("/run/host", path, NULL);
+
+          if (!pv_runtime_make_symlink_in_container (self,
+                                                     bwrap,
+                                                     target,
+                                                     path,
+                                                     PV_RUNTIME_EMULATION_ROOTS_REAL_ONLY,
+                                                     error))
+            return FALSE;
+        }
 
       if (!pv_bwrap_bind_usr (bwrap,
                               self->runtime_files_on_host,
