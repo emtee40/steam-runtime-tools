@@ -3321,8 +3321,13 @@ bind_runtime_base (PvRuntime *self,
                           "--dir", "/tmp",
                           "--dir", "/var",
                           "--dir", "/var/tmp",
-                          "--symlink", "../run", "/var/run",
                           NULL);
+
+  if (!pv_runtime_make_symlink_in_container (self, bwrap,
+                                             "../run", "/var/run",
+                                             PV_RUNTIME_EMULATION_ROOTS_BOTH,
+                                             error))
+    return FALSE;
 
   pv_environ_setenv (container_env, "XDG_RUNTIME_DIR", xrd);
 
