@@ -1,6 +1,6 @@
 /*<private_header>*/
 /*
- * Copyright © 2019 Collabora Ltd.
+ * Copyright © 2019-2023 Collabora Ltd.
  *
  * SPDX-License-Identifier: MIT
  *
@@ -26,31 +26,25 @@
 
 #pragma once
 
-#include <glib.h>
-#include <glib-object.h>
+#include "steam-runtime-tools/os.h"
 
-typedef struct
+extern const char * const _srt_interesting_os_release_fields[];
+
+SrtOsInfo *_srt_os_info_new_from_data (const char *path,
+                                       const char *data,
+                                       gsize len,
+                                       const char *previous_messages);
+SrtOsInfo *_srt_os_info_new_from_sysroot (const char *sysroot,
+                                          int sysroot_fd);
+
+static inline SrtOsInfo *
+_srt_os_info_new (GHashTable *fields,
+                  const char *messages,
+                  const char *source_path)
 {
-  gchar *build_id;
-  gchar *id;
-  gchar *id_like;
-  gchar *name;
-  gchar *pretty_name;
-  gchar *variant;
-  gchar *variant_id;
-  gchar *version_codename;
-  gchar *version_id;
-  gboolean populated;
-} SrtOsRelease;
-
-G_GNUC_INTERNAL void _srt_os_release_init (SrtOsRelease *self);
-G_GNUC_INTERNAL void _srt_os_release_populate (SrtOsRelease *self,
-                                               const char *sysroot,
-                                               int sysroot_fd,
-                                               GString *messages);
-void _srt_os_release_populate_from_data (SrtOsRelease *self,
-                                         const char *path,
-                                         const char *contents,
-                                         gsize len,
-                                         GString *messages);
-G_GNUC_INTERNAL void _srt_os_release_clear (SrtOsRelease *self);
+  return g_object_new (SRT_TYPE_OS_INFO,
+                       "fields", fields,
+                       "messages", messages,
+                       "source-path", source_path,
+                       NULL);
+}
