@@ -691,14 +691,20 @@ _srt_os_info_new_from_sysroot (const char *sysroot,
       gboolean only_in_run_host = os_release_paths[i].only_in_run_host;
       g_autofree gchar *contents = NULL;
       gsize len;
+      gboolean ok;
 
       if (only_in_run_host
           && !g_str_has_suffix (sysroot, "/run/host"))
         continue;
 
-      if (!_srt_file_get_contents_in_sysroot (sysroot_fd, path,
-                                              &contents, &len,
-                                              &local_error))
+      if (g_str_equal (sysroot, "/"))
+        ok = g_file_get_contents (path, &contents, &len, &local_error);
+      else
+        ok = _srt_file_get_contents_in_sysroot (sysroot_fd, path,
+                                                &contents, &len,
+                                                &local_error);
+
+      if (!ok)
         {
           if (!g_error_matches (local_error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
             {

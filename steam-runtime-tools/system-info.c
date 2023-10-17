@@ -2033,7 +2033,10 @@ srt_system_info_set_environ (SrtSystemInfo *self,
  * Use @root instead of the real root directory when investigating
  * system properties.
  *
- * If @root is %NULL, go back to using the real root.
+ * If @root is %NULL or `/`, go back to using the real root.
+ *
+ * To bypass any filesystem virtualization that might be imposed by
+ * something like FEX-Emu, use the "magic symlink" `/proc/self/root`.
  *
  * This method is not valid to call on a #SrtSystemInfo that was
  * constructed with srt_system_info_new_from_json().
