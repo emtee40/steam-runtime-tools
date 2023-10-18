@@ -32,6 +32,7 @@
 #include <glib.h>
 
 #include "steam-runtime-tools/os-internal.h"
+#include "steam-runtime-tools/resolve-in-sysroot-internal.h"
 #include "steam-runtime-tools/utils.h"
 #include "steam-runtime-tools/utils-internal.h"
 
@@ -669,6 +670,97 @@ _srt_os_info_new_from_data (const char *path,
     g_hash_table_replace (fields, g_strdup ("ID_LIKE"), g_strdup ("ubuntu debian"));
 
   return _srt_os_info_new (fields, messages->str, path);
+}
+
+/* TODO: should be library code */
+static int
+open_maybe_in_sysroot (const char *sysroot,
+                       int sysroot_fd,
+                       const char *path,
+                       gchar **resolved,
+                       GError **error)
+{
+  glnx_autofd int fd = -1;
+
+  if (g_str_equal (sysroot, "/"))
+    {
+      /* Workaround for https://github.com/FEX-Emu/FEX/issues/3204 */
+      if (path[0] == '/')
+        sysroot_fd = AT_FDCWD;
+
+      if (!glnx_openat_rdonly (sysroot_fd, path, TRUE, &fd, error))
+        return -1;
+
+      if (resolved != NULL)
+        {
+          g_autofree gchar *proc_path = NULL;
+
+          proc_path = g_strdup_printf ("/proc/self/fd/%d", fd);
+          *resolved = glnx_readlinkat_malloc (AT_FDCWD, proc_path, NULL, error);
+
+          if (*resolved == NULL)
+            return -1;
+        }
+    }
+  else
+    {
+      g_debug ("Loading %s in sysroot %s", path, sysroot);
+
+      fd = _srt_resolve_in_sysroot (sysroot_fd, path,
+                                    (SRT_RESOLVE_FLAGS_READABLE
+                                     | SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE),
+                                    resolved, error);
+
+      if (fd < 0)
+        return -1;
+    }
+
+  g_assert (fd >= 0);
+  return g_steal_fd (&fd);
+}
+
+/* TODO: should be library code */
+static gboolean
+load_maybe_in_sysroot (const char *sysroot,
+                       int sysroot_fd,
+                       const char *path,
+                       gchar **resolved,
+                       gchar **contents_out,
+                       gsize *len_out,
+                       GError **error)
+{
+  glnx_autofd int fd = -1;
+
+  fd = open_maybe_in_sysroot (sysroot, sysroot_fd, path, resolved, error);
+
+  if (fd < 0)
+    return FALSE;
+
+  if (contents_out != NULL || len_out != NULL)
+    {
+      g_autoptr(GBytes) bytes = NULL;
+      gsize len;
+
+      bytes = glnx_fd_readall_bytes (fd, NULL, error);
+
+      if (bytes == NULL)
+        return FALSE;
+
+      len = g_bytes_get_size (bytes);
+
+      if (contents_out != NULL)
+        {
+          *contents_out = g_new0 (char, len + 1);
+
+          if (len > 0)
+            memcpy (*contents_out, g_bytes_get_data (bytes, NULL), len);
+        }
+
+      if (len_out != NULL)
+        *len_out = len;
+    }
+
+  return TRUE;
 }
 
 SrtOsInfo *
