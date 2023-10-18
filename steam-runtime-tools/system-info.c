@@ -205,6 +205,97 @@ enum {
 
 G_DEFINE_TYPE (SrtSystemInfo, srt_system_info, G_TYPE_OBJECT)
 
+/* TODO: should be library code */
+static int
+open_maybe_in_sysroot (const char *sysroot,
+                       int sysroot_fd,
+                       const char *path,
+                       gchar **resolved,
+                       GError **error)
+{
+  glnx_autofd int fd = -1;
+
+  if (g_str_equal (sysroot, "/"))
+    {
+      /* Workaround for https://github.com/FEX-Emu/FEX/issues/3204 */
+      if (path[0] == '/')
+        sysroot_fd = AT_FDCWD;
+
+      if (!glnx_openat_rdonly (sysroot_fd, path, TRUE, &fd, error))
+        return -1;
+
+      if (resolved != NULL)
+        {
+          g_autofree gchar *proc_path = NULL;
+
+          proc_path = g_strdup_printf ("/proc/self/fd/%d", fd);
+          *resolved = glnx_readlinkat_malloc (AT_FDCWD, proc_path, NULL, error);
+
+          if (*resolved == NULL)
+            return -1;
+        }
+    }
+  else
+    {
+      g_debug ("Loading %s in sysroot %s", path, sysroot);
+
+      fd = _srt_resolve_in_sysroot (sysroot_fd, path,
+                                    (SRT_RESOLVE_FLAGS_READABLE
+                                     | SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE),
+                                    resolved, error);
+
+      if (fd < 0)
+        return -1;
+    }
+
+  g_assert (fd >= 0);
+  return g_steal_fd (&fd);
+}
+
+/* TODO: should be library code */
+static gboolean
+load_maybe_in_sysroot (const char *sysroot,
+                       int sysroot_fd,
+                       const char *path,
+                       gchar **resolved,
+                       gchar **contents_out,
+                       gsize *len_out,
+                       GError **error)
+{
+  glnx_autofd int fd = -1;
+
+  fd = open_maybe_in_sysroot (sysroot, sysroot_fd, path, resolved, error);
+
+  if (fd < 0)
+    return FALSE;
+
+  if (contents_out != NULL || len_out != NULL)
+    {
+      g_autoptr(GBytes) bytes = NULL;
+      gsize len;
+
+      bytes = glnx_fd_readall_bytes (fd, NULL, error);
+
+      if (bytes == NULL)
+        return FALSE;
+
+      len = g_bytes_get_size (bytes);
+
+      if (contents_out != NULL)
+        {
+          *contents_out = g_new0 (char, len + 1);
+
+          if (len > 0)
+            memcpy (*contents_out, g_bytes_get_data (bytes, NULL), len);
+        }
+
+      if (len_out != NULL)
+        *len_out = len;
+    }
+
+  return TRUE;
+}
+
 typedef struct
 {
   SrtLocale *locale;
@@ -4209,7 +4300,6 @@ ensure_runtime_linker (SrtSystemInfo *self,
                        Abi *abi)
 {
   g_autofree gchar *real_path = NULL;
-  int fd;
 
   if (abi->runtime_linker_resolved != NULL)
     return;
@@ -4237,18 +4327,13 @@ ensure_runtime_linker (SrtSystemInfo *self,
       return;
     }
 
-  fd = _srt_resolve_in_sysroot (self->sysroot_fd,
-                                abi->known_architecture->interoperable_runtime_linker,
-                                (SRT_RESOLVE_FLAGS_READABLE
-                                 | SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE),
-                                &real_path,
-                                &abi->runtime_linker_error);
-
-  if (fd >= 0)
-    {
-      abi->runtime_linker_resolved = g_steal_pointer (&real_path);
-      close (fd);
-    }
+  if (load_maybe_in_sysroot (self->sysroot,
+                             self->sysroot_fd,
+                             abi->known_architecture->interoperable_runtime_linker,
+                             &real_path,
+                             NULL, NULL,
+                             &abi->runtime_linker_error))
+    abi->runtime_linker_resolved = g_steal_pointer (&real_path);
 }
 
 /**
