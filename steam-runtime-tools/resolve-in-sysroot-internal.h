@@ -21,6 +21,8 @@
 #pragma once
 
 #include <glib.h>
+#include <libglnx.h>
+#include <steam-runtime-tools/glib-backports-internal.h>
 
 /*
  * SrtResolveFlags:
