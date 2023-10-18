@@ -474,7 +474,8 @@ _srt_list_links_from_directory (gchar **envp,
  * (`r600_dri.so` is before `r200_dri.so`, which is before `i965_dri.so`).
  */
 static void
-_srt_get_modules_from_path (int sysroot_fd,
+_srt_get_modules_from_path (const char *sysroot,
+                            int sysroot_fd,
                             gchar **envp,
                             const char *helpers_path,
                             const char *multiarch_tuple,
@@ -527,11 +528,11 @@ _srt_get_modules_from_path (int sysroot_fd,
            is_extra ? "extra " : "",
            module_directory_path);
 
-  /* TODO: Look in real root if appropriate */
-  module_dirfd = _srt_resolve_in_sysroot (sysroot_fd, module_directory_path,
-                                          (SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY
-                                           | SRT_RESOLVE_FLAGS_READABLE),
-                                          NULL, &error);
+  module_dirfd = open_maybe_in_sysroot (sysroot, sysroot_fd,
+                                        module_directory_path,
+                                        (SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY
+                                         | SRT_RESOLVE_FLAGS_READABLE),
+                                        NULL, &error);
 
   if (module_dirfd < 0)
     {
@@ -786,7 +787,8 @@ _srt_get_library_class (gchar **envp,
  *  The type depends on @module, the same as for _srt_get_modules_from_path().
  */
 static void
-_srt_get_modules_from_loader_library (int sysroot_fd,
+_srt_get_modules_from_loader_library (const char *sysroot,
+                                      int sysroot_fd,
                                       const gchar *loader_path,
                                       gchar **envp,
                                       const char *helpers_path,
@@ -815,7 +817,8 @@ _srt_get_modules_from_loader_library (int sysroot_fd,
   if (!g_hash_table_contains (drivers_set, libdir_driver))
     {
       g_hash_table_add (drivers_set, g_strdup (libdir_driver));
-      _srt_get_modules_from_path (sysroot_fd, envp, helpers_path, multiarch_tuple,
+      _srt_get_modules_from_path (sysroot, sysroot_fd,
+                                  envp, helpers_path, multiarch_tuple,
                                   check_flags, libdir_driver, is_extra, module,
                                   drivers_out);
     }
@@ -830,7 +833,7 @@ _srt_get_modules_from_loader_library (int sysroot_fd,
 
       if (!g_hash_table_contains (drivers_set, slackware))
         {
-          _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+          _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                       multiarch_tuple, check_flags, slackware,
                                       is_extra, module, drivers_out);
           g_hash_table_add (drivers_set, g_steal_pointer (&slackware));
@@ -854,7 +857,7 @@ _srt_get_modules_from_loader_library (int sysroot_fd,
                   g_debug ("Checking extra modules in directory \"%s\"",
                            (gchar *)this_extra_path->data);
                   g_hash_table_add (drivers_set, g_strdup (this_extra_path->data));
-                  _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+                  _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                               multiarch_tuple, check_flags,
                                               this_extra_path->data, TRUE,
                                               module, drivers_out);
@@ -1082,7 +1085,7 @@ _srt_get_modules_full (const char *sysroot,
           if (!g_hash_table_contains (drivers_set, *entry))
             {
               g_hash_table_add (drivers_set, g_strdup (*entry));
-              _srt_get_modules_from_path (sysroot_fd, envp, helpers_path, multiarch_tuple,
+              _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path, multiarch_tuple,
                                           check_flags, *entry, FALSE, module, drivers_out);
             }
         }
@@ -1126,14 +1129,14 @@ _srt_get_modules_full (const char *sysroot,
           if (!g_hash_table_contains (drivers_set, libdir_dri))
             {
               g_hash_table_add (drivers_set, g_strdup (libdir_dri));
-              _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+              _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                           multiarch_tuple, check_flags, libdir_dri,
                                           is_extra, module, drivers_out);
             }
           if (!g_hash_table_contains (drivers_set, intel_vaapi))
             {
               g_hash_table_add (drivers_set, g_strdup (intel_vaapi));
-              _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+              _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                           multiarch_tuple, check_flags, intel_vaapi,
                                           is_extra, module, drivers_out);
             }
@@ -1146,7 +1149,7 @@ _srt_get_modules_full (const char *sysroot,
           if (!g_hash_table_contains (drivers_set, gl_lib_dri))
             {
               g_hash_table_add (drivers_set, g_strdup (gl_lib_dri));
-              _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+              _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                           multiarch_tuple, check_flags, gl_lib_dri,
                                           is_extra, module, drivers_out);
             }
@@ -1202,7 +1205,7 @@ _srt_get_modules_full (const char *sysroot,
               if (g_file_test (library_path_in_sysroot, G_FILE_TEST_EXISTS))
                 {
                   g_debug ("Searching modules in the library path \"%s\"", library_path);
-                  _srt_get_modules_from_loader_library (sysroot_fd, library_path,
+                  _srt_get_modules_from_loader_library (sysroot, sysroot_fd, library_path,
                                                         envp, helpers_path, multiarch_tuple,
                                                         check_flags, is_extra, module,
                                                         drivers_set, drivers_out);
@@ -1248,7 +1251,7 @@ _srt_get_modules_full (const char *sysroot,
       for (i = 0; loader_lib_link != NULL && loader_lib_link[i] != NULL; i++)
         {
           g_debug ("Searching modules using the loader path \"%s\"", loader_lib_link[i]);
-          _srt_get_modules_from_loader_library (sysroot_fd, loader_lib_link[i],
+          _srt_get_modules_from_loader_library (sysroot, sysroot_fd, loader_lib_link[i],
                                                 envp, helpers_path, multiarch_tuple,
                                                 check_flags, is_extra, module,
                                                 drivers_set, drivers_out);
@@ -1303,7 +1306,7 @@ _srt_get_modules_full (const char *sysroot,
               continue;
             }
 
-          _srt_get_modules_from_loader_library (sysroot_fd, driver_canonical_path,
+          _srt_get_modules_from_loader_library (sysroot, sysroot_fd, driver_canonical_path,
                                                 envp, helpers_path, multiarch_tuple,
                                                 check_flags, is_extra, module,
                                                 drivers_set, drivers_out);
@@ -1355,7 +1358,7 @@ _srt_get_modules_full (const char *sysroot,
               if (!g_hash_table_contains (drivers_set, absolute_path_in_sysroot))
                 {
                   g_hash_table_add (drivers_set, g_strdup (absolute_path_in_sysroot));
-                  _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+                  _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                               multiarch_tuple, check_flags,
                                               absolute_path_in_sysroot, is_extra,
                                               module, drivers_out);
@@ -1392,7 +1395,7 @@ _srt_get_modules_full (const char *sysroot,
 
           if (!g_hash_table_contains (drivers_set, debian_additional))
             {
-              _srt_get_modules_from_path (sysroot_fd, envp, helpers_path,
+              _srt_get_modules_from_path (sysroot, sysroot_fd, envp, helpers_path,
                                           multiarch_tuple, check_flags, debian_additional,
                                           TRUE, module, drivers_out);
             }
