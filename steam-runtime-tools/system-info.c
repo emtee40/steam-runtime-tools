@@ -210,10 +210,23 @@ static int
 open_maybe_in_sysroot (const char *sysroot,
                        int sysroot_fd,
                        const char *path,
+                       SrtResolveFlags flags,
                        gchar **resolved,
                        GError **error)
 {
   glnx_autofd int fd = -1;
+
+  /*
+   * Only a subset of flags are supported here:
+   * MKDIR_P is unimplemented
+   * REJECT_SYMLINKS is unimplemented
+   * MUST_BE_REGULAR is unimplemented
+   */
+  g_return_val_if_fail ((flags & ~(SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY
+                                   | SRT_RESOLVE_FLAGS_READABLE
+                                   | SRT_RESOLVE_FLAGS_KEEP_FINAL_SYMLINK
+                                   | SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE)) == 0,
+                        -1);
 
   if (g_str_equal (sysroot, "/"))
     {
@@ -221,8 +234,37 @@ open_maybe_in_sysroot (const char *sysroot,
       if (path[0] == '/')
         sysroot_fd = AT_FDCWD;
 
-      if (!glnx_openat_rdonly (sysroot_fd, path, TRUE, &fd, error))
-        return -1;
+      if (flags & SRT_RESOLVE_FLAGS_READABLE)
+        {
+          if (flags & SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY)
+            {
+              if (!glnx_opendirat (sysroot_fd, path, TRUE, &fd, error))
+                return -1;
+            }
+          else
+            {
+              if (!glnx_openat_rdonly (sysroot_fd, path, TRUE, &fd, error))
+                return -1;
+            }
+        }
+      else
+        {
+          int open_flags = O_CLOEXEC;
+
+          if (flags & SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY)
+            open_flags |= O_DIRECTORY;
+
+          if (flags & SRT_RESOLVE_FLAGS_KEEP_FINAL_SYMLINK)
+            open_flags |= O_NOFOLLOW;
+
+          fd = TEMP_FAILURE_RETRY (openat (AT_FDCWD, path, open_flags));
+
+          if (fd < 0)
+            {
+              glnx_throw_errno_prefix (error, "Unable to open \"%s\"", path);
+              return -1;
+            }
+        }
 
       if (resolved != NULL)
         {
@@ -233,16 +275,16 @@ open_maybe_in_sysroot (const char *sysroot,
 
           if (*resolved == NULL)
             return -1;
+
+          if (!(flags & SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE))
+            memmove (*resolved, (*resolved) + 1, strlen (*resolved));
         }
     }
   else
     {
       g_debug ("Loading %s in sysroot %s", path, sysroot);
 
-      fd = _srt_resolve_in_sysroot (sysroot_fd, path,
-                                    (SRT_RESOLVE_FLAGS_READABLE
-                                     | SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE),
-                                    resolved, error);
+      fd = _srt_resolve_in_sysroot (sysroot_fd, path, flags, resolved, error);
 
       if (fd < 0)
         return -1;
@@ -4333,6 +4375,7 @@ ensure_runtime_linker (SrtSystemInfo *self,
   if (load_maybe_in_sysroot (self->sysroot,
                              self->sysroot_fd,
                              abi->known_architecture->interoperable_runtime_linker,
+                             SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE,
                              &real_path,
                              NULL, NULL,
                              &abi->runtime_linker_error))
