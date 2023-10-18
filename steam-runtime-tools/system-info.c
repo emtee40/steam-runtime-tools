@@ -299,6 +299,7 @@ static gboolean
 load_maybe_in_sysroot (const char *sysroot,
                        int sysroot_fd,
                        const char *path,
+                       SrtResolveFlags flags,
                        gchar **resolved,
                        gchar **contents_out,
                        gsize *len_out,
@@ -306,7 +307,10 @@ load_maybe_in_sysroot (const char *sysroot,
 {
   glnx_autofd int fd = -1;
 
-  fd = open_maybe_in_sysroot (sysroot, sysroot_fd, path, resolved, error);
+  if (contents_out != NULL || len_out != NULL)
+    flags |= SRT_RESOLVE_FLAGS_READABLE;
+
+  fd = open_maybe_in_sysroot (sysroot, sysroot_fd, path, flags, resolved, error);
 
   if (fd < 0)
     return FALSE;
