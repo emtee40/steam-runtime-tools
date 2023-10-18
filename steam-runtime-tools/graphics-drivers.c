@@ -527,6 +527,7 @@ _srt_get_modules_from_path (int sysroot_fd,
            is_extra ? "extra " : "",
            module_directory_path);
 
+  /* TODO: Look in real root if appropriate */
   module_dirfd = _srt_resolve_in_sysroot (sysroot_fd, module_directory_path,
                                           (SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY
                                            | SRT_RESOLVE_FLAGS_READABLE),
@@ -1194,6 +1195,7 @@ _srt_get_modules_full (const char *sysroot,
               g_autofree gchar *library_path = g_build_filename (libdirs[j],
                                                                  loader_libraries[i],
                                                                  NULL);
+              /* TODO: fdio */
               g_autofree gchar *library_path_in_sysroot = g_build_filename (sysroot,
                                                                             library_path,
                                                                             NULL);
@@ -1332,6 +1334,7 @@ _srt_get_modules_full (const char *sysroot,
               if (*entry[0] == '\0')
                 continue;
 
+              /* TODO: Needs to take interpreter root into account */
               file_fd = _srt_resolve_in_sysroot (sysroot_fd,
                                                  *entry, SRT_RESOLVE_FLAGS_NONE,
                                                  &entry_realpath_in_sysroot, &error);

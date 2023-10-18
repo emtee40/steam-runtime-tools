@@ -714,6 +714,7 @@ load_json_dirs (const char *sysroot,
       glnx_autofd int file_fd = -1;
       g_autofree gchar *file_realpath_in_sysroot = NULL;
 
+      /* TODO: Needs to take interpreter root into account */
       file_fd = _srt_resolve_in_sysroot (sysroot_fd,
                                          *iter, SRT_RESOLVE_FLAGS_NONE,
                                          &file_realpath_in_sysroot, &error);

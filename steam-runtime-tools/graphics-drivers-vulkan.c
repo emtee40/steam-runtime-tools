@@ -1504,6 +1504,7 @@ load_vulkan_layer_json (const gchar *sysroot,
       path = canon;
     }
 
+  /* TODO: fdio */
   in_sysroot = g_build_filename (sysroot, path, NULL);
 
   g_debug ("Attempting to load the json layer from %s", in_sysroot);
