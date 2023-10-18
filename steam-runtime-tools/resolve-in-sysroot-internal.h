@@ -40,6 +40,7 @@
  *  With @SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY, it will be opened as
  *  if via opendir(). Otherwise, it will be opened as if via open(),
  *  with `O_RDONLY` and `O_NOCTTY`.
+ * @SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE: Prefix `/` to @real_path_out.
  * @SRT_RESOLVE_FLAGS_NONE: No special behaviour.
  *
  * Flags affecting how _srt_resolve_in_sysroot() behaves.
@@ -52,6 +53,7 @@ typedef enum
   SRT_RESOLVE_FLAGS_READABLE = (1 << 3),
   SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY = (1 << 4),
   SRT_RESOLVE_FLAGS_MUST_BE_REGULAR = (1 << 5),
+  SRT_RESOLVE_FLAGS_RETURN_ABSOLUTE = (1 << 6),
   SRT_RESOLVE_FLAGS_NONE = 0
 } SrtResolveFlags;
 
