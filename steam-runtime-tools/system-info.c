@@ -2247,7 +2247,7 @@ ensure_os_cached (SrtSystemInfo *self)
 
           message = g_strdup_printf ("Unable to open sysroot \"%s\"",
                                      self->sysroot);
-          self->os_info = _srt_os_info_new (NULL, message, NULL);
+          self->os_info = _srt_os_info_new (NULL, message, NULL, NULL);
         }
     }
 }
