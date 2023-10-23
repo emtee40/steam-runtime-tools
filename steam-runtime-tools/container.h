@@ -56,6 +56,8 @@ GType srt_container_info_get_type (void);
  * @SRT_CONTAINER_TYPE_DOCKER: Running in a Docker container (see docker.com)
  * @SRT_CONTAINER_TYPE_PODMAN: Running in a Podman container (see podman.io)
  * @SRT_CONTAINER_TYPE_SNAP: Running in a Snap app (see snapcraft.io)
+ * @SRT_CONTAINER_TYPE_LXC: Running in a lxc, lxd or Incus container (see linuxcontainers.org)
+ * @SRT_CONTAINER_TYPE_LXC_LIBVIRT: Running in a lxc container managed by libvirt (see libvirt.org)
  *
  * A type of container.
  */
@@ -67,6 +69,8 @@ typedef enum
   SRT_CONTAINER_TYPE_DOCKER,
   SRT_CONTAINER_TYPE_PODMAN,
   SRT_CONTAINER_TYPE_SNAP,
+  SRT_CONTAINER_TYPE_LXC,
+  SRT_CONTAINER_TYPE_LXC_LIBVIRT,
   SRT_CONTAINER_TYPE_UNKNOWN = -1
 } SrtContainerType;
 

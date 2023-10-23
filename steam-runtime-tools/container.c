@@ -196,6 +196,8 @@ static const ContainerTypeName container_types[] =
   { SRT_CONTAINER_TYPE_FLATPAK, "flatpak" },
   { SRT_CONTAINER_TYPE_PODMAN, "podman" },
   { SRT_CONTAINER_TYPE_PRESSURE_VESSEL, "pressure-vessel" },
+  { SRT_CONTAINER_TYPE_LXC, "lxc" },
+  { SRT_CONTAINER_TYPE_LXC_LIBVIRT, "lxc-libvirt" },
 };
 
 static SrtContainerType
