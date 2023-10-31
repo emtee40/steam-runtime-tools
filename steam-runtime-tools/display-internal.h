@@ -27,6 +27,7 @@
 #pragma once
 
 #include "steam-runtime-tools/glib-backports-internal.h"
+#include "steam-runtime-tools/spawn-internal.h"
 #include "steam-runtime-tools/steam-runtime-tools.h"
 
 #include <json-glib/json-glib.h>
@@ -77,9 +78,7 @@ typedef enum
   SRT_DISPLAY_EXIT_STATUS_ERROR = 3,
 } SrtDisplayExitStatus;
 
-SrtDisplayInfo *_srt_check_display (gchar **envp,
-                                    const char *helpers_path,
-                                    SrtTestFlags test_flags,
+SrtDisplayInfo *_srt_check_display (SrtSubprocessRunner *runner,
                                     const char *multiarch_tuple);
 
 SrtDisplayInfo *_srt_display_info_get_from_report (JsonObject *json_obj);

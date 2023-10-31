@@ -63,7 +63,7 @@ G_GNUC_INTERNAL GPtrArray *_srt_get_helper (const char *helpers_path,
                                             SrtHelperFlags flags,
                                             GError **error);
 G_GNUC_INTERNAL gchar *_srt_filter_gameoverlayrenderer (const gchar *input);
-G_GNUC_INTERNAL gchar **_srt_filter_gameoverlayrenderer_from_envp (gchar **envp);
+G_GNUC_INTERNAL gchar **_srt_filter_gameoverlayrenderer_from_envp (const char * const *envp);
 G_GNUC_INTERNAL const char *_srt_find_myself (const char **helpers_path_out,
                                               GError **error);
 G_GNUC_INTERNAL gchar * _srt_find_executable (GError **error);
@@ -128,7 +128,7 @@ G_GNUC_INTERNAL gchar **_srt_recursive_list_content (const gchar *sysroot,
                                                      int sysroot_fd,
                                                      const gchar *directory,
                                                      int directory_fd,
-                                                     gchar **envp,
+                                                     const char * const *envp,
                                                      gchar ***messages_out);
 
 G_GNUC_INTERNAL const char *_srt_get_path_after (const char *str,

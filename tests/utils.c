@@ -995,7 +995,7 @@ test_recursive_list (Fixture *f,
   if (G_LIKELY (!g_file_test ("/nonexistent", G_FILE_TEST_EXISTS)))
     {
       listing = _srt_recursive_list_content ("/", -1, "/nonexistent", -1,
-                                             environ, NULL);
+                                             _srt_peek_environ_nonnull (), NULL);
       g_assert_nonnull (listing);
       g_assert_null (listing[0]);
       g_strfreev (g_steal_pointer (&listing));
@@ -1010,7 +1010,7 @@ test_recursive_list (Fixture *f,
   if (G_LIKELY (g_file_test ("/dev/null", G_FILE_TEST_EXISTS)))
     {
       listing = _srt_recursive_list_content ("/", -1, "/dev", -1,
-                                             environ, NULL);
+                                             _srt_peek_environ_nonnull (), NULL);
       g_assert_nonnull (listing);
       g_assert_nonnull (listing[0]);
       const_listing = (const char * const *) listing;

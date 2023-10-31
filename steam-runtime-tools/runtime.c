@@ -302,7 +302,7 @@ _srt_runtime_check_filesystem (const char *path)
 static SrtRuntimeIssues
 _srt_runtime_check (const char *bin32,
                     const char *expected_version,
-                    const GStrv custom_environ,
+                    const char * const *custom_environ,
                     gchar **version_out,
                     gchar **path_out)
 {
@@ -333,7 +333,7 @@ _srt_runtime_check (const char *bin32,
                         SRT_RUNTIME_ISSUES_UNKNOWN);
   g_return_val_if_fail (_srt_check_not_setuid (), SRT_RUNTIME_ISSUES_UNKNOWN);
 
-  my_environ = g_strdupv (custom_environ);
+  my_environ = g_strdupv ((gchar **) custom_environ);
 
   env = g_environ_getenv (my_environ, "STEAM_RUNTIME");
 
@@ -686,7 +686,7 @@ _srt_runtime_check_container (SrtRuntime *self,
  * _srt_runtime_check_execution_environment:
  * @self: Information about the runtime. Fields other than @expected_version
  *  will be overwritten.
- * @env: A copy of `environ`, or a mock environment
+ * @envp: A copy of `environ`, or a mock environment
  * @os_info: Information about the running OS release
  * @bin32: Path to `~/.steam/root/ubuntu12_32`
  *
@@ -696,24 +696,24 @@ _srt_runtime_check_container (SrtRuntime *self,
  */
 void
 _srt_runtime_check_execution_environment (SrtRuntime *self,
-                                          const GStrv env,
+                                          const char * const *envp,
                                           SrtOsInfo *os_info,
                                           const char *bin32)
 {
   const char *runtime;
 
   g_return_if_fail (self != NULL);
-  g_return_if_fail (env != NULL);
+  g_return_if_fail (envp != NULL);
   g_return_if_fail (os_info != NULL);
 
   _srt_runtime_clear_outputs (self);
-  runtime = g_environ_getenv (env, "STEAM_RUNTIME");
+  runtime = g_environ_getenv ((gchar **) envp, "STEAM_RUNTIME");
 
   /* If we are currently running in a LD_LIBRARY_PATH runtime, check that
    * it is as expected */
   if (runtime != NULL && runtime[0] == '/' && runtime[1] != '\0')
     {
-      self->issues = _srt_runtime_check (bin32, self->expected_version, env,
+      self->issues = _srt_runtime_check (bin32, self->expected_version, envp,
                                          &self->version, &self->path);
       return;
     }
@@ -726,7 +726,7 @@ _srt_runtime_check_execution_environment (SrtRuntime *self,
   /* If we are not currently running in a container runtime, check that
    * the default LD_LIBRARY_PATH runtime in
    * ~/.steam/root/ubuntu12_32/steam-runtime is as expected */
-  self->issues = _srt_runtime_check (bin32, self->expected_version, env,
+  self->issues = _srt_runtime_check (bin32, self->expected_version, envp,
                                      &self->version, &self->path);
 }
 

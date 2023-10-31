@@ -115,6 +115,8 @@ libsteamrt_internals = [
     'runtime-internal.h',
     'simple-input-device-internal.h',
     'simple-input-device.c',
+    'spawn-internal.h',
+    'spawn.c',
     'steam-internal.h',
     'system-info-internal.h',
     'udev-input-device-internal.h',
