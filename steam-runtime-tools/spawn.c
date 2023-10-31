@@ -151,9 +151,9 @@ _srt_subprocess_runner_set_environ (SrtSubprocessRunner *self,
   g_strfreev (self->envp);
 
   if (envp != NULL)
-    self->envp = g_strdupv ((gchar **) envp);
+    self->envp = _srt_filter_gameoverlayrenderer_from_envp (envp);
   else
-    self->envp = g_get_environ ();
+    self->envp = _srt_filter_gameoverlayrenderer_from_envp (_srt_peek_environ_nonnull ());
 }
 
 /*
@@ -321,9 +321,6 @@ _srt_subprocess_runner_spawn_sync (SrtSubprocessRunner *self,
 {
   g_auto(GStrv) my_environ = NULL;
   GSpawnFlags spawn_flags = G_SPAWN_DEFAULT;
-
-  if (!(flags & SRT_HELPER_FLAGS_KEEP_GAMEOVERLAYRENDERER))
-    my_environ = _srt_filter_gameoverlayrenderer_from_envp ((const char * const *) self->envp);
 
   if (flags & SRT_HELPER_FLAGS_LIBGL_VERBOSE)
     {
