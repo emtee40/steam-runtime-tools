@@ -142,8 +142,8 @@ _srt_architecture_can_run (SrtSubprocessRunner *runner,
   subprocess = _srt_subprocess_runner_spawn_sync (runner,
                                                   helper_flags,
                                                   (const char * const *) argv->pdata,
-                                                  SRT_SUBPROCESS_OUTPUT_INHERIT,
-                                                  SRT_SUBPROCESS_OUTPUT_INHERIT,
+                                                  SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG,
+                                                  SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG,
                                                   &error);
 
   if (subprocess == NULL || !_srt_subprocess_check (subprocess, &error))
