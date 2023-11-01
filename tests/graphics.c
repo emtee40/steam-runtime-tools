@@ -3208,8 +3208,6 @@ static const GraphicsTest graphics_test[] =
     .issues = (SRT_GRAPHICS_ISSUES_CANNOT_LOAD | SRT_GRAPHICS_ISSUES_TIMEOUT),
     .test_flags = SRT_TEST_FLAGS_TIME_OUT_SOONER,
     .multiarch_tuple = "mock-hanging",
-    // Timeout has exit code 124
-    .exit_status = 124,
   },
 
   {
@@ -3356,7 +3354,9 @@ test_check_graphics (Fixture *f,
       g_autofree gchar *version = NULL;
       g_autofree gchar *messages = NULL;
       int exit_status;
+      int prev_exit_status;
       int terminating_signal;
+      int prev_terminating_signal;
       gboolean vendor_neutral;
       SrtGraphicsLibraryVendor library_vendor;
       GList *iter;
@@ -3377,8 +3377,32 @@ test_check_graphics (Fixture *f,
       g_assert_cmpstr (srt_graphics_get_renderer_string (graphics), ==, test->renderer_string);
       g_assert_cmpstr (srt_graphics_get_version_string (graphics), ==, test->version_string);
       g_assert_cmpstr (srt_graphics_get_messages (graphics), ==, test->messages);
-      g_assert_cmpint (srt_graphics_get_exit_status (graphics), ==, test->exit_status);
-      g_assert_cmpint (srt_graphics_get_terminating_signal (graphics), ==, 0);
+      exit_status = srt_graphics_get_exit_status (graphics);
+      terminating_signal = srt_graphics_get_terminating_signal (graphics);
+
+      if (test->issues & SRT_GRAPHICS_ISSUES_TIMEOUT)
+        {
+          if (exit_status >= 0)
+            {
+              /* When using timeout(1), we expect it to exit 124 */
+              g_assert_cmpint (exit_status, ==, 124);
+              g_assert_cmpint (srt_graphics_get_terminating_signal (graphics), ==, 0);
+            }
+          else
+            {
+              /* When not using timeout(1), the terminating signal SIGTERM or
+               * SIGKILL is reported */
+              g_assert_cmpint (exit_status, ==, -1);
+
+              if (terminating_signal != SIGTERM)
+                g_assert_cmpint (terminating_signal, ==, SIGKILL);
+            }
+        }
+      else
+        {
+          g_assert_cmpint (exit_status, ==, test->exit_status);
+          g_assert_cmpint (terminating_signal, ==, 0);
+        }
 
       devices = srt_graphics_get_devices (graphics);
       for (j = 0, iter = devices; iter != NULL; iter = iter->next, j++)
@@ -3428,6 +3452,8 @@ test_check_graphics (Fixture *f,
       g_assert_cmpint (library_vendor, ==, test->library_vendor);
       g_assert_cmpint (vendor_neutral, ==, test->vendor_neutral);
 
+      prev_exit_status = exit_status;
+      prev_terminating_signal = terminating_signal;
       g_object_get (graphics,
                     "multiarch-tuple", &tuple,
                     "issues", &issues,
@@ -3442,8 +3468,8 @@ test_check_graphics (Fixture *f,
       g_assert_cmpstr (renderer, ==, test->renderer_string);
       g_assert_cmpstr (version, ==, test->version_string);
       g_assert_cmpstr (messages, ==, test->messages);
-      g_assert_cmpint (exit_status, ==, test->exit_status);
-      g_assert_cmpint (terminating_signal, ==, 0);
+      g_assert_cmpint (exit_status, ==, prev_exit_status);
+      g_assert_cmpint (terminating_signal, ==, prev_terminating_signal);
     }
 }
 

@@ -6,15 +6,45 @@
 #include "steam-runtime-tools/spawn-internal.h"
 #include "steam-runtime-tools/utils-internal.h"
 
+/* Enabling debug logging for this is rather too verbose, so only
+ * enable it when actively debugging this module */
+#if 0
+#define trace(...) g_debug (__VA_ARGS__)
+#else
+#define trace(...) do { } while (0)
+#endif
+
 struct _SrtSubprocess
 {
   GObject parent;
-  gchar *out;
-  gchar *err;
+
+  /* Set once during setup, and not altered after that as long as the
+   * refcount is positive. May be read by any thread that holds a
+   * reference. */
+  struct
+  {
+    GMainContext *context;
+    GPid pid;
+  } write_once;
+
+  /* Must only be accessed by the thread that is iterating @context */
+  GSource *stdout_source;
+  GSource *stderr_source;
+  GSource *sigterm_source;
+  GSource *sigkill_source;
+  GThread *waitid_thread;
+  GString *out;
+  GString *err;
   SrtHelperFlags flags;
   SrtSubprocessOutput out_mode;
   SrtSubprocessOutput err_mode;
   int wait_status;
+  unsigned sigterm_seconds;
+  unsigned sigkill_seconds;
+  int stdout_fd;
+  int stderr_fd;
+  unsigned exited : 1;
+  unsigned timed_out : 1;
 };
 
 struct _SrtSubprocessClass
@@ -31,12 +61,56 @@ _srt_subprocess_init (SrtSubprocess *self)
 }
 
 static void
+gstring_free0 (GString *str)
+{
+  if (str != NULL)
+    g_string_free (str, TRUE);
+}
+
+static void
+_srt_subprocess_cancel_timeout (SrtSubprocess *self)
+{
+  if (self->sigterm_source != NULL)
+    g_source_destroy (self->sigterm_source);
+
+  if (self->sigkill_source != NULL)
+    g_source_destroy (self->sigkill_source);
+
+  g_clear_pointer (&self->sigterm_source, g_source_unref);
+  g_clear_pointer (&self->sigkill_source, g_source_unref);
+}
+
+static void
+_srt_subprocess_dispose (GObject *object)
+{
+  SrtSubprocess *self = SRT_SUBPROCESS (object);
+
+  _srt_subprocess_cancel_timeout (self);
+
+  if (self->stdout_source != NULL)
+    g_source_destroy (self->stdout_source);
+
+  if (self->stderr_source != NULL)
+    g_source_destroy (self->stderr_source);
+
+  g_clear_pointer (&self->stdout_source, g_source_unref);
+  g_clear_pointer (&self->stderr_source, g_source_unref);
+  g_clear_pointer (&self->waitid_thread, g_thread_join);
+  g_clear_pointer (&self->write_once.context, g_main_context_unref);
+
+  glnx_close_fd (&self->stdout_fd);
+  glnx_close_fd (&self->stderr_fd);
+
+  G_OBJECT_CLASS (_srt_subprocess_parent_class)->dispose (object);
+}
+
+static void
 _srt_subprocess_finalize (GObject *object)
 {
   SrtSubprocess *self = SRT_SUBPROCESS (object);
 
-  g_free (self->out);
-  g_free (self->err);
+  gstring_free0 (self->out);
+  gstring_free0 (self->err);
 
   G_OBJECT_CLASS (_srt_subprocess_parent_class)->finalize (object);
 }
@@ -46,6 +120,7 @@ _srt_subprocess_class_init (SrtSubprocessClass *cls)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (cls);
 
+  object_class->dispose = _srt_subprocess_dispose;
   object_class->finalize = _srt_subprocess_finalize;
 }
 
@@ -54,13 +129,13 @@ _srt_subprocess_dump (SrtSubprocess *self)
 {
   if ((self->out_mode == SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG)
       && self->out != NULL
-      && self->out[0] != '\0')
-    g_debug ("stdout: %s", self->out);
+      && self->out->len > 0)
+    g_debug ("stdout: %s", self->out->str);
 
   if ((self->err_mode == SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG)
       && self->err != NULL
-      && self->err[0] != '\0')
-    g_debug ("stderr: %s", self->err);
+      && self->err->len > 0)
+    g_debug ("stderr: %s", self->err->str);
 
   g_debug ("Wait status %d", self->wait_status);
 }
@@ -71,18 +146,20 @@ _srt_subprocess_check (SrtSubprocess *self,
 {
   gboolean ret;
 
+  g_return_val_if_fail (self->exited, FALSE);
+
   _srt_subprocess_dump (self);
   ret = g_spawn_check_wait_status (self->wait_status, error);
 
   if (error != NULL
       && *error != NULL
       && self->err != NULL
-      && self->err[0] != '\0')
+      && self->err->len > 0)
     {
       g_autoptr(GError) original = g_steal_pointer (error);
 
       g_set_error (error, original->domain, original->code,
-                   "%s: %s", original->message, self->err);
+                   "%s: %s", original->message, self->err->str);
     }
 
   return ret;
@@ -95,6 +172,8 @@ _srt_subprocess_report (SrtSubprocess *self,
                         int *terminating_signal_out,
                         gboolean *timed_out_out)
 {
+  g_return_val_if_fail (self->exited, FALSE);
+
   if (wait_status_out != NULL)
     *wait_status_out = self->wait_status;
 
@@ -105,7 +184,7 @@ _srt_subprocess_report (SrtSubprocess *self,
     *terminating_signal_out = 0;
 
   if (timed_out_out != NULL)
-    *timed_out_out = FALSE;
+    *timed_out_out = self->timed_out;
 
   _srt_subprocess_dump (self);
 
@@ -116,8 +195,7 @@ _srt_subprocess_report (SrtSubprocess *self,
       if (exit_status_out != NULL)
         *exit_status_out = exit_status;
 
-      if ((self->flags &
-           (SRT_HELPER_FLAGS_SHELL_EXIT_STATUS | SRT_HELPER_FLAGS_TIME_OUT))
+      if ((self->flags & SRT_HELPER_FLAGS_SHELL_EXIT_STATUS)
           && exit_status > 128
           && exit_status <= 128 + SIGRTMAX)
         {
@@ -126,7 +204,10 @@ _srt_subprocess_report (SrtSubprocess *self,
           if (terminating_signal_out != NULL)
             *terminating_signal_out = (exit_status - 128);
         }
-      else if ((self->flags & SRT_HELPER_FLAGS_TIME_OUT) && exit_status == 124)
+      else if ((self->flags & SRT_HELPER_FLAGS_TIME_OUT)
+               && self->sigkill_seconds == 0
+               && self->sigterm_seconds == 0
+               && exit_status == 124)
         {
           g_debug ("-> timed out");
 
@@ -166,25 +247,299 @@ _srt_subprocess_timed_out (SrtSubprocess *self)
 const char *
 _srt_subprocess_get_stdout (SrtSubprocess *self)
 {
-  return self->out;
+  if (self->out != NULL)
+    return self->out->str;
+
+  return NULL;
 }
 
 const char *
 _srt_subprocess_get_stderr (SrtSubprocess *self)
 {
-  return self->err;
+  if (self->err != NULL)
+    return self->err->str;
+
+  return NULL;
 }
 
 gchar *
 _srt_subprocess_steal_stdout (SrtSubprocess *self)
 {
-  return g_steal_pointer (&self->out);
+  if (self->out != NULL)
+    return g_string_free (g_steal_pointer (&self->out), FALSE);
+
+  return NULL;
 }
 
 gchar *
 _srt_subprocess_steal_stderr (SrtSubprocess *self)
 {
-  return g_steal_pointer (&self->err);
+  if (self->err != NULL)
+    return g_string_free (g_steal_pointer (&self->err), FALSE);
+
+  return NULL;
+}
+
+static void
+_srt_subprocess_update_status (SrtSubprocess *self)
+{
+  /* TODO: When we implement async operations, finish them if appropriate */
+}
+
+static gboolean
+_srt_subprocess_read (SrtSubprocess *self,
+                      const char *label,
+                      GString *string,
+                      int *fd_p,
+                      GSource **source_p)
+{
+  char buf[1024];
+  ssize_t len;
+
+  trace ("Data available on process %d %s", self->write_once.pid, label);
+  g_assert (g_main_context_is_owner (self->write_once.context));
+
+  len = read (*fd_p, buf, sizeof (buf));
+
+  if (len < 0)
+    {
+      if (errno == EAGAIN)
+        return G_SOURCE_CONTINUE;
+
+      g_debug ("Error reading from subprocess %d %s: %s",
+               self->write_once.pid, label, g_strerror (errno));
+      g_clear_pointer (source_p, g_source_unref);
+      glnx_close_fd (fd_p);
+      _srt_subprocess_update_status (self);
+      return G_SOURCE_REMOVE;   /* Destroys what used to be in *source_p */
+    }
+  else if (len == 0)
+    {
+      trace ("EOF reading from subprocess %d %s", self->write_once.pid, label);
+      g_clear_pointer (source_p, g_source_unref);
+      glnx_close_fd (fd_p);
+      _srt_subprocess_update_status (self);
+      return G_SOURCE_REMOVE;   /* Destroys what used to be in *source_p */
+    }
+  else
+    {
+      trace ("%zd bytes from subprocess %d %s",
+             len, self->write_once.pid, label);
+      g_string_append_len (string, buf, len);
+      return G_SOURCE_CONTINUE;
+    }
+}
+
+static gboolean
+_srt_subprocess_read_stdout_cb (int fd,
+                                GIOCondition condition,
+                                void *user_data)
+{
+  SrtSubprocess *self = user_data;
+
+  return _srt_subprocess_read (self, "stdout", self->out,
+                               &self->stdout_fd, &self->stdout_source);
+}
+
+static gboolean
+_srt_subprocess_read_stderr_cb (int fd,
+                                GIOCondition condition,
+                                void *user_data)
+{
+  SrtSubprocess *self = user_data;
+
+  return _srt_subprocess_read (self, "stderr", self->err,
+                               &self->stderr_fd, &self->stderr_source);
+}
+
+static gboolean
+_srt_subprocess_child_exited_cb (void *user_data)
+{
+  g_autoptr(SrtSubprocess) self = user_data;
+
+  trace ("Notified that process %d has exited", self->write_once.pid);
+  g_assert (g_main_context_is_owner (self->write_once.context));
+
+  self->exited = 1;
+  _srt_subprocess_cancel_timeout (self);
+
+  if (TEMP_FAILURE_RETRY (waitpid (self->write_once.pid, &self->wait_status,
+                                   WNOHANG)) < 0)
+    {
+      g_warning ("Failed to get exit status of process %d: %s",
+                 self->write_once.pid, g_strerror (errno));
+      self->wait_status = -1;
+    }
+
+  trace ("Process %d wait status %d", self->write_once.pid, self->wait_status);
+
+  _srt_subprocess_update_status (self);
+  return G_SOURCE_REMOVE;
+}
+
+static gboolean
+_srt_subprocess_child_wait_error_cb (void *user_data)
+{
+  g_autoptr(SrtSubprocess) self = user_data;
+
+  g_assert (g_main_context_is_owner (self->write_once.context));
+
+  /* There isn't much we can do about this other than see what happens
+   * when we waitpid() for it */
+  g_warning ("Failed to wait for process %d", self->write_once.pid);
+  return _srt_subprocess_child_exited_cb (g_steal_pointer (&self));
+}
+
+/* Called in a background thread, must not access fields other than the
+ * refcount and self->write_once */
+static void *
+_srt_subprocess_waitid_in_thread (void *user_data)
+{
+  g_autoptr(GMainContext) context = g_main_context_new ();
+  g_autoptr(SrtSubprocess) self = user_data;
+  siginfo_t info = { .si_pid = 0 };
+
+  g_main_context_push_thread_default (context);
+    {
+      if (TEMP_FAILURE_RETRY (waitid (P_PID, self->write_once.pid, &info,
+                                      WEXITED|WNOWAIT)) == 0)
+        {
+          trace ("Process %d code %d, status %d: waking up main loop",
+                 info.si_pid, info.si_code, info.si_status);
+          /* Transfer ownership of the ref back to the main thread to make
+           * sure that last-unref happens over there */
+          g_main_context_invoke (self->write_once.context,
+                                 _srt_subprocess_child_exited_cb,
+                                 g_steal_pointer (&self));
+        }
+      else
+        {
+          trace ("Process %d waitid() error, waking up main loop: %s",
+                 self->write_once.pid, g_strerror (errno));
+          g_main_context_invoke (self->write_once.context,
+                                 _srt_subprocess_child_wait_error_cb,
+                                 g_steal_pointer (&self));
+        }
+    }
+  g_main_context_pop_thread_default (context);
+  g_assert (self == NULL);
+  return NULL;
+}
+
+static gboolean
+_srt_subprocess_sigkill_cb (void *user_data)
+{
+  SrtSubprocess *self = user_data;
+
+  g_assert (g_main_context_is_owner (self->write_once.context));
+  trace ("Process %d SIGKILL timeout reached", self->write_once.pid);
+
+  self->timed_out = 1;
+  g_clear_pointer (&self->sigkill_source, g_source_unref);
+
+  if (!self->exited)
+    {
+      g_debug ("Process %d timed out, sending SIGKILL", self->write_once.pid);
+      kill (self->write_once.pid, SIGKILL);
+      kill (self->write_once.pid, SIGCONT);
+    }
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+_srt_subprocess_schedule_sigkill (SrtSubprocess *self)
+{
+  trace ("Scheduling SIGKILL after %u seconds", self->sigkill_seconds);
+  self->sigkill_source = g_timeout_source_new_seconds (self->sigkill_seconds);
+  g_source_set_callback (self->sigkill_source, _srt_subprocess_sigkill_cb, self, NULL);
+  g_source_set_name (self->sigkill_source, "send SIGKILL to timed-out child");
+  g_source_attach (self->sigkill_source, self->write_once.context);
+}
+
+static gboolean
+_srt_subprocess_sigterm_cb (void *user_data)
+{
+  SrtSubprocess *self = user_data;
+
+  g_assert (g_main_context_is_owner (self->write_once.context));
+  trace ("Process %d SIGTERM timeout reached", self->write_once.pid);
+
+  self->timed_out = 1;
+  g_clear_pointer (&self->sigterm_source, g_source_unref);
+
+  if (!self->exited)
+    {
+      g_debug ("Process %d timed out, sending SIGTERM", self->write_once.pid);
+      kill (self->write_once.pid, SIGTERM);
+
+      _srt_subprocess_schedule_sigkill (self);
+    }
+
+  return G_SOURCE_REMOVE;
+}
+
+static void
+_srt_subprocess_schedule_sigterm (SrtSubprocess *self)
+{
+  trace ("Scheduling SIGTERM after %u seconds", self->sigterm_seconds);
+  self->sigterm_source = g_timeout_source_new_seconds (self->sigterm_seconds);
+  g_source_set_callback (self->sigterm_source, _srt_subprocess_sigterm_cb, self, NULL);
+  g_source_set_name (self->sigterm_source, "send SIGTERM to timed-out child");
+  g_source_attach (self->sigterm_source, self->write_once.context);
+}
+
+static void
+_srt_subprocess_setup_take (SrtSubprocess *self,
+                            GPid pid,
+                            SrtHelperFlags flags,
+                            SrtSubprocessOutput stdout_mode,
+                            int stdout_fd,
+                            SrtSubprocessOutput stderr_mode,
+                            int stderr_fd,
+                            unsigned sigterm_seconds,
+                            unsigned sigkill_seconds)
+{
+  self->write_once.context = g_main_context_ref_thread_default ();
+  self->write_once.pid = pid;
+  self->sigterm_seconds = sigterm_seconds;
+  self->sigkill_seconds = sigkill_seconds;
+  self->flags = flags;
+  self->out_mode = stdout_mode;
+  self->err_mode = stderr_mode;
+  self->stdout_fd = stdout_fd;
+  self->stderr_fd = stderr_fd;
+
+  if (stdout_fd >= 0)
+    {
+      self->out = g_string_new ("");
+      self->stdout_source = g_unix_fd_source_new (stdout_fd, G_IO_IN);
+      g_source_set_callback (self->stdout_source,
+                             G_SOURCE_FUNC (_srt_subprocess_read_stdout_cb),
+                             self, NULL);
+      g_source_set_name (self->stdout_source, "read child process stdout");
+      g_source_attach (self->stdout_source, self->write_once.context);
+    }
+
+  if (stderr_fd >= 0)
+    {
+      self->err = g_string_new ("");
+      self->stderr_source = g_unix_fd_source_new (stderr_fd, G_IO_IN);
+      g_source_set_callback (self->stderr_source,
+                             G_SOURCE_FUNC (_srt_subprocess_read_stderr_cb),
+                             self, NULL);
+      g_source_set_name (self->stderr_source, "read child process stderr");
+      g_source_attach (self->stderr_source, self->write_once.context);
+    }
+
+  if (sigterm_seconds > 0)
+    _srt_subprocess_schedule_sigterm (self);
+  else if (sigkill_seconds > 0)
+    _srt_subprocess_schedule_sigkill (self);
+
+  self->waitid_thread = g_thread_new ("srt-waitid",
+                                      _srt_subprocess_waitid_in_thread,
+                                      g_object_ref (self));
 }
 
 struct _SrtSubprocessRunner
@@ -196,6 +551,7 @@ struct _SrtSubprocessRunner
    * or the installed helpers */
   gchar *helpers_path;
   SrtTestFlags test_flags;
+  unsigned can_use_waitid : 1;
 };
 
 struct _SrtSubprocessRunnerClass
@@ -218,6 +574,20 @@ static GParamSpec *properties[N_PROPERTIES] = { NULL };
 static void
 _srt_subprocess_runner_init (SrtSubprocessRunner *self)
 {
+  siginfo_t siginfo = {};
+
+  errno = 0;
+  waitid (P_PID, getpid (), &siginfo, WEXITED|WNOHANG|WNOWAIT);
+
+  if (errno == ECHILD)
+    {
+      g_debug ("WNOWAIT is supported, no need to use timeout(1)");
+      self->can_use_waitid = 1;
+    }
+  else
+    {
+      g_warning ("WNOWAIT not supported, falling back to timeout(1)");
+    }
 }
 
 static void
@@ -412,7 +782,11 @@ _srt_subprocess_runner_get_helper (SrtSubprocessRunner *self,
 
   argv = g_ptr_array_new_with_free_func (g_free);
 
-  if (g_getenv ("SNAP_DESKTOP_RUNTIME") != NULL)
+  if (self->can_use_waitid)
+    {
+      trace ("WNOWAIT is supported, no need to use timeout(1)");
+    }
+  else if (g_getenv ("SNAP_DESKTOP_RUNTIME") != NULL)
     {
       g_debug ("Working around https://github.com/canonical/steam-snap/issues/17 by not using timeout(1)");
     }
@@ -422,6 +796,7 @@ _srt_subprocess_runner_get_helper (SrtSubprocessRunner *self,
       g_ptr_array_add (argv, g_strdup ("-s"));
       g_ptr_array_add (argv, g_strdup ("TERM"));
 
+      /* Keep this in sync with _srt_subprocess_runner_spawn_sync() */
       if (self->test_flags & SRT_TEST_FLAGS_TIME_OUT_SOONER)
         {
           /* Speed up the failing case in automated testing */
@@ -491,19 +866,24 @@ _srt_subprocess_runner_get_helper (SrtSubprocessRunner *self,
   return argv;
 }
 
-SrtSubprocess *
-_srt_subprocess_runner_spawn_sync (SrtSubprocessRunner *self,
-                                   SrtHelperFlags flags,
-                                   const char * const *argv,
-                                   SrtSubprocessOutput stdout_mode,
-                                   SrtSubprocessOutput stderr_mode,
-                                   GError **error)
+static SrtSubprocess *
+_srt_subprocess_runner_spawn (SrtSubprocessRunner *self,
+                              SrtHelperFlags flags,
+                              const char * const *argv,
+                              SrtSubprocessOutput stdout_mode,
+                              SrtSubprocessOutput stderr_mode,
+                              GError **error)
 {
-  g_autoptr(SrtSubprocess) subprocess = g_object_new (SRT_TYPE_SUBPROCESS, NULL);
+  g_autoptr(SrtSubprocess) subprocess = NULL;
   g_auto(GStrv) my_environ = NULL;
-  GSpawnFlags spawn_flags = G_SPAWN_DEFAULT;
-  gchar **stdout_out = NULL;
-  gchar **stderr_out = NULL;
+  GSpawnFlags spawn_flags = G_SPAWN_DO_NOT_REAP_CHILD;
+  GPid child_pid = 0;
+  glnx_autofd int stdout_fd = -1;
+  glnx_autofd int stderr_fd = -1;
+  int *stdout_fdp = NULL;
+  int *stderr_fdp = NULL;
+  unsigned sigterm_seconds = 0;
+  unsigned sigkill_seconds = 0;
 
   if (flags & SRT_HELPER_FLAGS_LIBGL_VERBOSE)
     {
@@ -513,19 +893,45 @@ _srt_subprocess_runner_spawn_sync (SrtSubprocessRunner *self,
       my_environ = g_environ_setenv (my_environ, "LIBGL_DEBUG", "verbose", TRUE);
     }
 
-  subprocess->flags = flags;
-  subprocess->out_mode = stdout_mode;
-  subprocess->err_mode = stderr_mode;
-
-  /* When prepending timeout(1) to argv, we always need to search PATH */
-  if (flags & (SRT_HELPER_FLAGS_TIME_OUT | SRT_HELPER_FLAGS_SEARCH_PATH))
+  if (flags & SRT_HELPER_FLAGS_SEARCH_PATH)
     spawn_flags |= G_SPAWN_SEARCH_PATH;
+
+  if ((flags & SRT_HELPER_FLAGS_TIME_OUT) == 0)
+    {
+      trace ("Unlimited timeout");
+    }
+  else if (self->can_use_waitid)
+    {
+      trace ("Implementing timeout with waitid()");
+
+      /* Keep this in sync with _srt_subprocess_runner_get_helper() */
+      if (self->test_flags & SRT_TEST_FLAGS_TIME_OUT_SOONER)
+        {
+          /* Speed up the failing case in automated testing */
+          sigterm_seconds = sigkill_seconds = 1;
+        }
+      else
+        {
+          /* Send SIGTERM after 10 seconds. If still running 3 seconds later,
+           * send SIGKILL */
+          sigterm_seconds = 10;
+          sigkill_seconds = 3;
+        }
+    }
+  else
+    {
+      trace ("Implementing timeout with timeout(1)");
+      /* timeout(1) produces shell-style exit statuses like 130 for SIGINT */
+      flags |= SRT_HELPER_FLAGS_SHELL_EXIT_STATUS;
+      /* We need to find timeout(1) in the PATH */
+      spawn_flags |= G_SPAWN_SEARCH_PATH;
+    }
 
   switch (stdout_mode)
     {
       case SRT_SUBPROCESS_OUTPUT_CAPTURE:
       case SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG:
-        stdout_out = &subprocess->out;
+        stdout_fdp = &stdout_fd;
         break;
 
       case SRT_SUBPROCESS_OUTPUT_INHERIT:
@@ -543,7 +949,7 @@ _srt_subprocess_runner_spawn_sync (SrtSubprocessRunner *self,
     {
       case SRT_SUBPROCESS_OUTPUT_CAPTURE:
       case SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG:
-        stderr_out = &subprocess->err;
+        stderr_fdp = &stderr_fd;
         break;
 
       case SRT_SUBPROCESS_OUTPUT_INHERIT:
@@ -557,17 +963,59 @@ _srt_subprocess_runner_spawn_sync (SrtSubprocessRunner *self,
         g_return_val_if_reached (NULL);
     }
 
-  if (!g_spawn_sync (NULL,        /* working directory */
-                     (gchar **) argv,
-                     my_environ != NULL ? my_environ : self->envp,
-                     spawn_flags,
-                     _srt_child_setup_unblock_signals,
-                     NULL,        /* user data */
-                     stdout_out,
-                     stderr_out,
-                     &subprocess->wait_status,
-                     error))
-    return NULL;
+  g_debug ("Running subprocess: %s [ARGS...]", (char *) argv[0]);
 
+  if (!g_spawn_async_with_pipes (NULL,        /* working directory */
+                                 (gchar **) argv,
+                                 my_environ != NULL ? my_environ : self->envp,
+                                 spawn_flags,
+                                 _srt_child_setup_unblock_signals,
+                                 NULL,        /* user data */
+                                 &child_pid,
+                                 NULL,
+                                 stdout_fdp,
+                                 stderr_fdp,
+                                 error))
+    return FALSE;
+
+  subprocess = g_object_new (SRT_TYPE_SUBPROCESS, NULL);
+  _srt_subprocess_setup_take (subprocess, child_pid, flags,
+                              stdout_mode, glnx_steal_fd (&stdout_fd),
+                              stderr_mode, glnx_steal_fd (&stderr_fd),
+                              sigterm_seconds,
+                              sigkill_seconds);
+
+  return g_steal_pointer (&subprocess);
+}
+
+SrtSubprocess *
+_srt_subprocess_runner_spawn_sync (SrtSubprocessRunner *self,
+                                   SrtHelperFlags flags,
+                                   const char * const *argv,
+                                   SrtSubprocessOutput stdout_mode,
+                                   SrtSubprocessOutput stderr_mode,
+                                   GError **error)
+{
+  g_autoptr(GMainContext) context = g_main_context_new ();
+  g_autoptr(SrtSubprocess) subprocess = NULL;
+
+  g_main_context_push_thread_default (context);
+    {
+      subprocess = _srt_subprocess_runner_spawn (self, flags, argv,
+                                                 stdout_mode, stderr_mode,
+                                                 error);
+
+      if (subprocess == NULL)
+        goto out;
+
+      /* This is basically g_subprocess_communicate() and g_subprocess_wait()
+       * in one loop */
+      while (!subprocess->exited
+             || subprocess->stdout_source != NULL
+             || subprocess->stderr_source != NULL)
+        g_main_context_iteration (context, TRUE);
+    }
+out:
+  g_main_context_pop_thread_default (context);
   return g_steal_pointer (&subprocess);
 }

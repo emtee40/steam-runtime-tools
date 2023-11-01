@@ -1282,7 +1282,7 @@ _srt_run_helper (SrtSubprocessRunner *runner,
                  SrtGraphicsIssues non_zero_wait_status_issue)
 {
   g_autoptr(SrtSubprocess) subprocess = NULL;
-  gboolean timed_out;
+  gboolean timed_out = FALSE;
 
   // non_zero_wait_status_issue needs to be something other than NONE, otherwise
   // we get no indication in caller that there was any error
