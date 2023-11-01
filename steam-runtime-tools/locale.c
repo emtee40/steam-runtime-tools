@@ -247,7 +247,7 @@ _srt_check_locale (SrtSubprocessRunner *runner,
                                                   helper_flags,
                                                   (const char * const *) argv->pdata,
                                                   SRT_SUBPROCESS_OUTPUT_CAPTURE,
-                                                  SRT_SUBPROCESS_OUTPUT_INHERIT,
+                                                  SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG,
                                                   error);
 
   if (subprocess == NULL)
