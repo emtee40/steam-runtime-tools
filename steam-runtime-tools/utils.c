@@ -713,6 +713,13 @@ _srt_unblock_signals (void)
       if (sig == SIGKILL || sig == SIGSTOP)
         continue;
 
+#if defined(__SANITIZE_ADDRESS__) || _srt_compiler_has_feature(address_sanitizer)
+      if ((sig == SIGBUS || sig == SIGFPE || sig == SIGSEGV)
+          && sigaction (sig, NULL, &old_action) == 0
+          && old_action.sa_handler != SIG_IGN)
+        continue;
+#endif
+
       if (sigaction (sig, &new_action, &old_action) != 0)
         {
           saved_errno = errno;
