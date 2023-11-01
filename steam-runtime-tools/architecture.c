@@ -115,8 +115,8 @@ gboolean
 _srt_architecture_can_run (SrtSubprocessRunner *runner,
                            const char *multiarch)
 {
+  g_autoptr(SrtSubprocess) subprocess = NULL;
   GPtrArray *argv = NULL;
-  int exit_status = -1;
   GError *error = NULL;
   gboolean ret = FALSE;
   SrtHelperFlags helper_flags = SRT_HELPER_FLAGS_NONE;
@@ -139,21 +139,16 @@ _srt_architecture_can_run (SrtSubprocessRunner *runner,
   g_debug ("Testing architecture %s with %s",
            multiarch, (const char *) g_ptr_array_index (argv, 0));
 
-  if (!_srt_subprocess_runner_spawn_sync (runner,
-                                          helper_flags,
-                                          (const char * const *) argv->pdata,
-                                          NULL,   /* stdout */
-                                          NULL,   /* stderr */
-                                          &exit_status,
-                                          &error))
+  subprocess = _srt_subprocess_runner_spawn_sync (runner,
+                                                  helper_flags,
+                                                  (const char * const *) argv->pdata,
+                                                  SRT_SUBPROCESS_OUTPUT_INHERIT,
+                                                  SRT_SUBPROCESS_OUTPUT_INHERIT,
+                                                  &error);
+
+  if (subprocess == NULL || !_srt_subprocess_check (subprocess, &error))
     {
       g_debug ("... %s", error->message);
-      goto out;
-    }
-
-  if (exit_status != 0)
-    {
-      g_debug ("... wait status %d", exit_status);
       goto out;
     }
 
