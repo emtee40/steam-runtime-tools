@@ -102,3 +102,13 @@ SrtCompletedSubprocess *_srt_subprocess_runner_run_sync (SrtSubprocessRunner *se
                                                          SrtSubprocessOutput stdout_mode,
                                                          SrtSubprocessOutput stderr_mode,
                                                          GError **error);
+void _srt_subprocess_runner_run_async (SrtSubprocessRunner *self,
+                                       SrtHelperFlags flags,
+                                       const char * const *argv,
+                                       SrtSubprocessOutput stdout_mode,
+                                       SrtSubprocessOutput stderr_mode,
+                                       GAsyncReadyCallback callback,
+                                       void *user_data);
+SrtCompletedSubprocess *_srt_subprocess_runner_run_finish (SrtSubprocessRunner *self,
+                                                           GAsyncResult *result,
+                                                           GError **error);

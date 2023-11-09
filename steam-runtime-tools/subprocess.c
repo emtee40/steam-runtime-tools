@@ -880,3 +880,92 @@ _srt_subprocess_runner_run_sync (SrtSubprocessRunner *self,
 
   return _srt_completed_subprocess_new_from_subprocess (&subprocess);
 }
+
+static void
+run_sync_in_thread_cb (GSimpleAsyncResult *simple,
+                       GObject *runner,
+                       GCancellable *cancellable)
+{
+  /* We use the deprecated GSimpleAsyncResult rather than GTask, because
+   * scout's GLib is currently too old to provide GTask. */
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  SrtSubprocess *subprocess = g_simple_async_result_get_op_res_gpointer (simple);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+
+  _srt_subprocess_complete_sync (subprocess);
+}
+
+/* Ignoring GSimpleAsyncResult deprecations, as above; and we need to
+ * provide our own g_autoptr glue for this deprecated type */
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+typedef GSimpleAsyncResult SimpleAsyncResult;
+G_DEFINE_AUTOPTR_CLEANUP_FUNC (SimpleAsyncResult, g_object_unref)
+G_GNUC_END_IGNORE_DEPRECATIONS
+
+void
+_srt_subprocess_runner_run_async (SrtSubprocessRunner *self,
+                                  SrtHelperFlags flags,
+                                  const char * const *argv,
+                                  SrtSubprocessOutput stdout_mode,
+                                  SrtSubprocessOutput stderr_mode,
+                                  GAsyncReadyCallback callback,
+                                  void *user_data)
+{
+  static const SrtSubprocess blank = SRT_SUBPROCESS_INIT;
+  g_autoptr(SimpleAsyncResult) simple = NULL;
+  g_autoptr(SrtSubprocess) subprocess = g_memdup2 (&blank, sizeof (blank));
+  g_autoptr(GError) local_error = NULL;
+
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  simple = g_simple_async_result_new ((GObject *) self, callback,
+                                      user_data, _srt_subprocess_runner_run_async);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+
+  if (!_srt_subprocess_runner_spawn (self,
+                                     flags, argv, stdout_mode, stderr_mode,
+                                     subprocess, &local_error))
+    {
+      G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+      g_simple_async_result_take_error (simple, g_steal_pointer (&local_error));
+      g_simple_async_result_complete_in_idle (simple);
+      G_GNUC_END_IGNORE_DEPRECATIONS
+      return;
+    }
+
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  g_simple_async_result_set_op_res_gpointer (simple,
+                                             g_steal_pointer (&subprocess),
+                                             _srt_subprocess_free);
+  g_simple_async_result_run_in_thread (simple, run_sync_in_thread_cb,
+                                       G_PRIORITY_DEFAULT, NULL);
+  G_GNUC_END_IGNORE_DEPRECATIONS
+}
+
+SrtCompletedSubprocess *
+_srt_subprocess_runner_run_finish (SrtSubprocessRunner *self,
+                                   GAsyncResult *result,
+                                   GError **error)
+{
+  SrtSubprocess *subprocess;
+  G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+  GSimpleAsyncResult *simple;
+
+  g_return_val_if_fail (g_simple_async_result_is_valid (result,
+                                                        (GObject *) self,
+                                                        _srt_subprocess_runner_run_async),
+                        NULL);
+
+  simple = (GSimpleAsyncResult *) result;
+
+  if (g_simple_async_result_propagate_error (simple, error))
+    return NULL;
+
+  subprocess = g_simple_async_result_get_op_res_gpointer (simple);
+
+  G_GNUC_END_IGNORE_DEPRECATIONS
+
+  if (_srt_subprocess_check_no_error (subprocess, error))
+    return _srt_completed_subprocess_new_from_subprocess (subprocess);
+  else
+    return NULL;
+}
