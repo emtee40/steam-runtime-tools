@@ -246,7 +246,11 @@ _srt_list_modules_from_directory (SrtSubprocessRunner *runner,
   g_return_if_fail (known_table != NULL);
   g_return_if_fail (modules_out != NULL);
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                helper_flags,
                                                (const char * const *) argv->pdata,
                                                SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG,
@@ -376,7 +380,11 @@ _srt_list_links_from_directory (SrtSubprocessRunner *runner,
   g_return_val_if_fail (argv != NULL, NULL);
   g_return_val_if_fail (tmp_directory != NULL, NULL);
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                helper_flags,
                                                (const char * const *) argv->pdata,
                                                SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG,

@@ -752,7 +752,11 @@ _srt_inspect_library (SrtSubprocessRunner *runner,
       originally_requested_name = requested_name;
     }
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                helper_flags,
                                                (const char * const *) argv,
                                                SRT_SUBPROCESS_OUTPUT_CAPTURE,

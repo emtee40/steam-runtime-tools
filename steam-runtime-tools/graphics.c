@@ -1311,7 +1311,11 @@ _srt_run_helper (SrtSubprocessRunner *runner,
   *exit_status = -1;
   *terminating_signal = 0;
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                *helper_flags,
                                                (const char * const *) argv->pdata,
                                                SRT_SUBPROCESS_OUTPUT_CAPTURE,

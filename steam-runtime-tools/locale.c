@@ -243,7 +243,11 @@ _srt_check_locale (SrtSubprocessRunner *runner,
            (const char *) g_ptr_array_index (argv, 0),
            (const char *) g_ptr_array_index (argv, 1));
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                helper_flags,
                                                (const char * const *) argv->pdata,
                                                SRT_SUBPROCESS_OUTPUT_CAPTURE,

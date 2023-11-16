@@ -343,7 +343,11 @@ _srt_check_display (SrtSubprocessRunner *runner,
   /* NULL terminate the array */
   g_ptr_array_add (argv, NULL);
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                helper_flags,
                                                (const char * const *) argv->pdata,
                                                SRT_SUBPROCESS_OUTPUT_SILENCE,

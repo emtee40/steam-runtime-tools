@@ -62,7 +62,11 @@ _srt_libdl_run_helper (SrtSubprocessRunner *runner,
 
   g_debug ("Running %s", (const char *) g_ptr_array_index (argv, 0));
 
+#if 0
   completed = _srt_subprocess_runner_run_sync (runner,
+#else
+  completed = _srt_subprocess_runner_run_sync_indirect (runner,
+#endif
                                                helper_flags,
                                                (const char * const *) argv->pdata,
                                                SRT_SUBPROCESS_OUTPUT_CAPTURE_DEBUG,

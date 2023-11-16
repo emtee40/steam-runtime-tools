@@ -112,3 +112,40 @@ void _srt_subprocess_runner_run_async (SrtSubprocessRunner *self,
 SrtCompletedSubprocess *_srt_subprocess_runner_run_finish (SrtSubprocessRunner *self,
                                                            GAsyncResult *result,
                                                            GError **error);
+
+static void
+store_async_result_cb (GObject *source_object,
+                       GAsyncResult *result,
+                       void *user_data)
+{
+  GAsyncResult **p = user_data;
+
+  g_assert (*p == NULL);
+  *p = g_object_ref (result);
+}
+
+static inline SrtCompletedSubprocess *
+_srt_subprocess_runner_run_sync_indirect (SrtSubprocessRunner *self,
+                                          SrtHelperFlags flags,
+                                          const char * const *argv,
+                                          SrtSubprocessOutput stdout_mode,
+                                          SrtSubprocessOutput stderr_mode,
+                                          GError **error)
+{
+  g_autoptr(GAsyncResult) result = NULL;
+  g_autoptr(GMainContext) context = g_main_context_new ();
+
+  g_main_context_push_thread_default (context);
+    {
+      _srt_subprocess_runner_run_async (self, flags, argv,
+                                        stdout_mode, stderr_mode,
+                                        store_async_result_cb, &result);
+
+
+      while (result == NULL)
+        g_main_context_iteration (context, TRUE);
+    }
+  g_main_context_pop_thread_default (context);
+
+  return _srt_subprocess_runner_run_finish (self, result, error);
+}
