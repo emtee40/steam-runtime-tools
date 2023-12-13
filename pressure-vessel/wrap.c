@@ -979,11 +979,15 @@ main (int argc,
 
   setlocale (LC_ALL, "");
 
+  pv_dump_initial_stdio ();
+
   /* Set up the initial base logging */
   if (!_srt_util_set_glib_log_handler ("pressure-vessel-wrap",
                                        G_LOG_DOMAIN, SRT_LOG_FLAGS_NONE,
                                        &original_stdout, &original_stderr, error))
     goto out;
+
+  pv_dump_initial_stdio ();
 
   g_info ("pressure-vessel version %s", VERSION);
 

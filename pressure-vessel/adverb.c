@@ -1014,6 +1014,8 @@ main (int argc,
 
   setlocale (LC_ALL, "");
 
+  pv_dump_initial_stdio ();
+
   original_environ = g_get_environ ();
   global_original_environ = (const char * const *) original_environ;
 
@@ -1038,6 +1040,10 @@ main (int argc,
       ret = EX_UNAVAILABLE;
       goto out;
     }
+
+  pv_dump_initial_stdio ();
+
+  g_info ("pv-adverb version %s", VERSION);
 
   /* Before parsing arguments, the default is like shell redirection
    * 1>&original_stdout 2>&original_stderr */

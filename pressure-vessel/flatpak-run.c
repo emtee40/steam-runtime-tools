@@ -991,6 +991,7 @@ flatpak_run_add_journal_args (FlatpakBwrap *bwrap)
 {
   g_autofree char *journal_socket_socket = g_strdup ("/run/systemd/journal/socket");
   g_autofree char *journal_stdout_socket = g_strdup ("/run/systemd/journal/stdout");
+  g_autofree char *journal_syslog_socket = g_strdup ("/run/systemd/journal/dev-log");
 
   if (g_file_test (journal_socket_socket, G_FILE_TEST_EXISTS))
     {
@@ -1002,6 +1003,12 @@ flatpak_run_add_journal_args (FlatpakBwrap *bwrap)
     {
       flatpak_bwrap_add_args (bwrap,
                               "--ro-bind", journal_stdout_socket, journal_stdout_socket,
+                              NULL);
+    }
+  if (g_file_test (journal_syslog_socket, G_FILE_TEST_EXISTS))
+    {
+      flatpak_bwrap_add_args (bwrap,
+                              "--ro-bind", journal_syslog_socket, journal_syslog_socket,
                               NULL);
     }
 }

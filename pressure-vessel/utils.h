@@ -66,3 +66,5 @@ gchar *pv_generate_unique_filepath (const gchar *sub_dir,
                                     GHashTable *files_set);
 
 gchar *pv_stat_describe_permissions (const struct stat *stat_buf);
+
+void pv_dump_initial_stdio (void);

@@ -29,6 +29,7 @@
 #include <sys/signalfd.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <syslog.h>
 
 #include <glib.h>
 #include <glib-unix.h>
@@ -948,4 +949,40 @@ pv_stat_describe_permissions (const struct stat *stat_buf)
     }
 
   return g_string_free (g_steal_pointer (&buf), FALSE);
+}
+
+void
+pv_dump_initial_stdio (void)
+{
+  int i;
+
+  if (g_getenv ("PV_DUMP_INITIAL_STDIO") == NULL)
+    return;
+
+  openlog (NULL, LOG_PID, LOG_USER);
+
+  for (i = 0; i < 3; i++)
+    {
+      g_autofree gchar *description = _srt_describe_fd (i);
+      g_autofree gchar *path = NULL;
+      g_autofree gchar *contents = NULL;
+      g_autoptr(GError) local_error = NULL;
+      off_t cursor;
+
+      syslog (LOG_USER | LOG_NOTICE, "fd %d: %s", i, description);
+
+      cursor = lseek (i, 0, SEEK_CUR);
+
+      if (cursor >= 0)
+        syslog (LOG_USER | LOG_NOTICE, "cursor at %lld", (long long) cursor);
+      else
+        syslog (LOG_USER | LOG_NOTICE, "cannot seek: %s", g_strerror (errno));
+
+      path = g_strdup_printf ("/proc/%d/fdinfo/%d", getpid (), i);
+
+      if (g_file_get_contents (path, &contents, NULL, &local_error))
+        syslog (LOG_USER | LOG_NOTICE, "%s", contents);
+      else
+        syslog (LOG_USER | LOG_NOTICE, "Unable to open %s: %s", path, local_error->message);
+    }
 }
