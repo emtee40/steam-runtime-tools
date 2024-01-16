@@ -3888,7 +3888,7 @@ bind_runtime_ld_so (PvRuntime *self,
            * make MUTABLE_LDSO_DIR a symlink to the MUTABLE_LDSO_DIR inside
            * the rootfs. */
           flatpak_bwrap_add_args (bwrap,
-                                  "--tmpfs",
+                                  "--dir",
                                   PV_RUNTIME_PATH_INTERPRETER_ROOT MUTABLE_LDSO_DIR,
                                   "--symlink",
                                   PV_RUNTIME_PATH_INTERPRETER_ROOT MUTABLE_LDSO_DIR,
@@ -3898,7 +3898,7 @@ bind_runtime_ld_so (PvRuntime *self,
       else
         {
           flatpak_bwrap_add_args (bwrap,
-                                  "--tmpfs", MUTABLE_LDSO_DIR,
+                                  "--dir", MUTABLE_LDSO_DIR,
                                   NULL);
         }
 
