@@ -31,6 +31,8 @@
 #include <gio/gio.h>
 #include "libglnx.h"
 
+#include "steam-runtime-tools/fdwalk-internal.h"
+
 /* To keep this more similar to the original file, we explicitly disable
  * this warning rather than fixing it */
 #pragma GCC diagnostic ignored "-Wshadow"
@@ -129,9 +131,14 @@ flatpak_canonicalize_filename (const char *path)
 void
 flatpak_close_fds_workaround (int start_fd)
 {
+#if 1
+  /* steam-runtime-tools-specific */
+  _srt_fdwalk_set_cloexec (start_fd);
+#else
   int max_open_fds = sysconf (_SC_OPEN_MAX);
   int fd;
 
   for (fd = start_fd; fd < max_open_fds; fd++)
     fcntl (fd, F_SETFD, FD_CLOEXEC);
+#endif
 }
