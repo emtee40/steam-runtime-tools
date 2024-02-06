@@ -13,8 +13,12 @@
 #include <glib-unix.h>
 #include "libglnx.h"
 
+#include "steam-runtime-tools/fdwalk-internal.h"
 #include "steam-runtime-tools/glib-backports-internal.h"
+#include "steam-runtime-tools/launcher-internal.h"
+#include "steam-runtime-tools/log-internal.h"
 #include "steam-runtime-tools/missing-internal.h"
+#include "steam-runtime-tools/utils-internal.h"
 
 /*
  * _srt_wait_status_to_exit_status:
@@ -42,7 +46,7 @@ _srt_wait_status_to_exit_status (int wait_status)
     }
   else
     {
-      ret = 255;
+      ret = LAUNCH_EX_CANNOT_REPORT;
       g_info ("Command terminated in an unknown way (wait status %d)",
               wait_status);
     }
@@ -531,4 +535,616 @@ _srt_subreaper_terminate_all_child_processes (GTimeSpan wait_period,
     }
 
   return TRUE;
+}
+
+/*
+ * _srt_process_manager_clear:
+ * @self: The process manager
+ *
+ * Clear all contents of @self and reset it to %SRT_PROCESS_MANAGER_INIT.
+ */
+void
+_srt_process_manager_clear (SrtProcessManager *self)
+{
+  SrtProcessManager blank = SRT_PROCESS_MANAGER_INIT;
+
+  g_clear_pointer (&self->assign_fds, g_array_unref);
+  g_clear_pointer (&self->pass_fds, g_array_unref);
+  g_clear_pointer (&self->locks, g_ptr_array_unref);
+
+  *self = blank;
+}
+
+/*
+ * _srt_process_manager_init_single_threaded:
+ * @error: Error indicator, see GLib documentation
+ *
+ * Initialize the process manager.
+ *
+ * This function carries out non-thread-safe actions such as blocking
+ * delivery of signals, so it must be called early in `main()`, before
+ * any threads have been created.
+ * However, it may also log warnings, so it should be called after
+ * initializing logging.
+ */
+gboolean
+_srt_process_manager_init_single_threaded (GError **error)
+{
+  sigset_t mask;
+
+  _srt_unblock_signals ();
+
+  sigemptyset (&mask);
+  sigaddset (&mask, SIGCHLD);
+
+  if ((errno = pthread_sigmask (SIG_BLOCK, &mask, NULL)) != 0)
+    return glnx_throw_errno_prefix (error, "pthread_sigmask");
+
+  return TRUE;
+}
+
+/*
+ * _srt_process_manager_take_fd_assignment:
+ * @self: The process manager
+ * @target: A file descriptor in the child process's namespace
+ * @source: A file descriptor in the current namespace
+ *
+ * Arrange for @target in the child process to become a copy of @source.
+ *
+ * Ownership of @source is taken.
+ */
+void
+_srt_process_manager_take_fd_assignment (SrtProcessManager *self,
+                                         int target,
+                                         int source)
+{
+  AssignFd pair = { .target = target, .source = source };
+
+  if (self->assign_fds == NULL)
+    self->assign_fds = g_array_new (FALSE, FALSE, sizeof (AssignFd));
+
+  g_array_append_val (self->assign_fds, pair);
+}
+
+/*
+ * _srt_process_manager_take_original_stdout_stderr:
+ * @self: The process manager
+ * @original_stdout: The original standard output, or negative to ignore
+ * @original_stderr: The original standard error, or negative to ignore
+ *
+ * If a file descriptor is already assigned to `STDOUT_FILENO`,
+ * close @original_stdout. Otherwise, assign @original_stdout to
+ * `STDOUT_FILENO`. Then do the same for `stderr`.
+ *
+ * Ownership of both file descriptors is taken.
+ */
+void
+_srt_process_manager_take_original_stdout_stderr (SrtProcessManager *self,
+                                                  int original_stdout,
+                                                  int original_stderr)
+{
+  size_t i;
+
+  if (self->assign_fds != NULL)
+    {
+      for (i = 0; i < self->assign_fds->len; i++)
+        {
+          AssignFd *pair = &g_array_index (self->assign_fds, AssignFd, i);
+
+          if (pair->target == STDOUT_FILENO)
+            glnx_close_fd (&original_stdout);
+
+          if (pair->target == STDERR_FILENO)
+            glnx_close_fd (&original_stderr);
+        }
+    }
+
+  if (original_stdout >= 0)
+    _srt_process_manager_take_fd_assignment (self, STDOUT_FILENO, original_stdout);
+
+  if (original_stderr >= 0)
+    _srt_process_manager_take_fd_assignment (self, STDERR_FILENO, original_stderr);
+}
+
+/*
+ * _srt_process_manager_assign_fd_cli:
+ * @self: The process manager
+ * @name: A command-line option name, probably `--assign-fd`
+ * @value: A command-line option value of the form `3=4`
+ * @error: Error indicator, see GLib documentation
+ *
+ * Parse a command-line option such as `--assign-fd=3=4` and convert it
+ * into a file descriptor assignment analogous to `3>&4`.
+ */
+gboolean
+_srt_process_manager_assign_fd_cli (SrtProcessManager *self,
+                                    const char *name,
+                                    const char *value,
+                                    GError **error)
+{
+  char *endptr;
+  gint64 i64 = g_ascii_strtoll (value, &endptr, 10);
+  int source;
+  int target;
+  int fd_flags;
+
+  g_return_val_if_fail (self != NULL, FALSE);
+  g_return_val_if_fail (name != NULL, FALSE);
+  g_return_val_if_fail (value != NULL, FALSE);
+  g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
+
+  if (i64 < 0 || i64 > G_MAXINT || endptr == value || *endptr != '=')
+    {
+      g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                   "Target fd out of range or invalid: %s", value);
+      return FALSE;
+    }
+
+  target = (int) i64;
+  fd_flags = fcntl (target, F_GETFD);
+
+  if (fd_flags < 0)
+    return glnx_throw_errno_prefix (error, "Unable to receive %s target %d",
+                                    name, target);
+
+  value = endptr + 1;
+  i64 = g_ascii_strtoll (value, &endptr, 10);
+
+  if (i64 < 0 || i64 > G_MAXINT || endptr == value || *endptr != '\0')
+    {
+      g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                   "Source fd out of range or invalid: %s", value);
+      return FALSE;
+    }
+
+  source = (int) i64;
+  fd_flags = fcntl (source, F_GETFD);
+
+  if (fd_flags < 0)
+    return glnx_throw_errno_prefix (error, "Unable to receive %s source %d",
+                                    name, source);
+
+  _srt_process_manager_take_fd_assignment (self, target, source);
+  return TRUE;
+}
+
+/*
+ * _srt_process_manager_lock_fd_cli:
+ * @self: The process manager
+ * @name: A command-line option name, probably `--lock-fd` or `fd`
+ * @value: A command-line option value
+ * @error: Error indicator, see GLib documentation
+ *
+ * Parse a command-line option such as `--lock-fd=3` and keep that
+ * file descriptor open until child processes have exited.
+ */
+gboolean
+_srt_process_manager_lock_fd_cli (SrtProcessManager *self,
+                                  const char *name,
+                                  const char *value,
+                                  GError **error)
+{
+  char *endptr;
+  gint64 i64 = g_ascii_strtoll (value, &endptr, 10);
+  int fd;
+  int fd_flags;
+
+  g_return_val_if_fail (self != NULL, FALSE);
+  g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
+  g_return_val_if_fail (value != NULL, FALSE);
+
+  if (i64 < 0 || i64 > G_MAXINT || endptr == value || *endptr != '\0')
+    {
+      g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                   "Integer out of range or invalid: %s", value);
+      return FALSE;
+    }
+
+  fd = (int) i64;
+
+  fd_flags = fcntl (fd, F_GETFD);
+
+  if (fd_flags < 0)
+    return glnx_throw_errno_prefix (error, "Unable to receive %s %d",
+                                    name, fd);
+
+  if ((fd_flags & FD_CLOEXEC) == 0
+      && fcntl (fd, F_SETFD, fd_flags | FD_CLOEXEC) != 0)
+    return glnx_throw_errno_prefix (error,
+                                    "Unable to configure %s %d for "
+                                    "close-on-exec",
+                                    name, fd);
+
+  /* We don't know whether this is an OFD lock or not. Assume it is:
+   * it won't change our behaviour either way, and if it was passed
+   * to us across a fork(), it had better be an OFD. */
+  _srt_process_manager_take_lock (self,
+                                  srt_file_lock_new_take (fd, TRUE));
+  return TRUE;
+}
+
+/*
+ * _srt_process_manager_pass_fd_cli:
+ * @self: The process manager
+ * @name: A command-line option name, probably `--pass-fd`
+ * @value: A command-line option value
+ * @error: Error indicator, see GLib documentation
+ *
+ * Parse a command-line option such as `--pass-fd=3` and convert it
+ * into an instruction to make file descriptor 3 not be close-on-execute.
+ */
+gboolean
+_srt_process_manager_pass_fd_cli (SrtProcessManager *self,
+                                  const char *name,
+                                  const char *value,
+                                  GError **error)
+{
+  char *endptr;
+  gint64 i64 = g_ascii_strtoll (value, &endptr, 10);
+  int fd;
+  int fd_flags;
+
+  g_return_val_if_fail (self != NULL, FALSE);
+  g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
+  g_return_val_if_fail (value != NULL, FALSE);
+
+  if (i64 < 0 || i64 > G_MAXINT || endptr == value || *endptr != '\0')
+    {
+      g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                   "Integer out of range or invalid: %s", value);
+      return FALSE;
+    }
+
+  fd = (int) i64;
+
+  fd_flags = fcntl (fd, F_GETFD);
+
+  if (fd_flags < 0)
+    return glnx_throw_errno_prefix (error, "Unable to receive %s %d",
+                                    name, fd);
+
+  if (self->pass_fds == NULL)
+    self->pass_fds = g_array_new (FALSE, FALSE, sizeof (int));
+
+  g_array_append_val (self->pass_fds, fd);
+  return TRUE;
+}
+
+/*
+ * _srt_process_manager_take_lock:
+ * @self: The process manager
+ * @lock: (transfer full): Data structure encapsulating a lock file descriptor
+ *
+ * Take ownership of @lock until child processes have exited.
+ */
+void
+_srt_process_manager_take_lock (SrtProcessManager *self,
+                                SrtFileLock *lock)
+{
+  if (self->locks == NULL)
+    self->locks = g_ptr_array_new_with_free_func ((GDestroyNotify) srt_file_lock_free);
+
+  g_ptr_array_add (self->locks, lock);
+}
+
+/*
+ * _srt_process_manager_setup:
+ * @self: The process manager
+ * @error: Error indicator, see GLib documentation
+ *
+ * Carry out ordinary setup for the process manager that does not need
+ * to be done as early as _srt_process_manager_init_single_threaded().
+ *
+ * Parameters such as #SrtProcessManager.subreaper must be set before
+ * calling this function.
+ */
+gboolean
+_srt_process_manager_setup (SrtProcessManager *self,
+                            GError **error)
+{
+  g_return_val_if_fail (self->terminate_grace_usec < 0 || self->subreaper, FALSE);
+
+  if (self->exit_with_parent)
+    {
+      g_debug ("Setting up to exit when parent does");
+
+      if (!_srt_raise_on_parent_death (SIGTERM, error))
+        return FALSE;
+    }
+
+  if (self->subreaper && prctl (PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0)
+    {
+      glnx_throw_errno_prefix (error,
+                               "Unable to manage background processes");
+      return FALSE;
+    }
+
+  return TRUE;
+}
+
+static void
+_srt_process_manager_child_setup_cb (void *user_data)
+{
+  SrtProcessManager *self = user_data;
+  size_t j;
+
+  /* The adverb should wait for its child before it exits, but if it
+   * gets terminated prematurely, we want the child to terminate too.
+   * The child could reset this, but we assume it usually won't.
+   * This makes it exit even if we are killed by SIGKILL, unless it
+   * takes steps not to be.
+   * Note that we can't use the GError here, because a GSpawnChildSetupFunc
+   * needs to follow signal-safety(7) rules. */
+  if (self->exit_with_parent && !_srt_raise_on_parent_death (SIGTERM, NULL))
+    _srt_async_signal_safe_error (self->priv.prgname,
+                                  "Failed to set up parent-death signal",
+                                  LAUNCH_EX_FAILED);
+
+  /* Unblock all signals and reset signal disposition to SIG_DFL */
+  _srt_child_setup_unblock_signals (NULL);
+
+  if (self->close_fds)
+    _srt_fdwalk_set_cloexec (3);
+
+  for (j = 0; j < self->priv.n_pass_fds; j++)
+    {
+      int fd = self->priv.pass_fds[j];
+      int fd_flags;
+
+      fd_flags = fcntl (fd, F_GETFD);
+
+      if (fd_flags < 0)
+        _srt_async_signal_safe_error ("pressure-vessel-adverb",
+                                      "Invalid fd?",
+                                      LAUNCH_EX_FAILED);
+
+      if ((fd_flags & FD_CLOEXEC) != 0
+          && fcntl (fd, F_SETFD, fd_flags & ~FD_CLOEXEC) != 0)
+        _srt_async_signal_safe_error ("pressure-vessel-adverb",
+                                      "Unable to clear close-on-exec",
+                                      LAUNCH_EX_FAILED);
+    }
+
+  for (j = 0; j < self->priv.n_assign_fds; j++)
+    {
+      int target = self->priv.assign_fds[j].target;
+      int source = self->priv.assign_fds[j].source;
+
+      if (dup2 (source, target) != target)
+        _srt_async_signal_safe_error ("pressure-vessel-adverb",
+                                      "Unable to assign file descriptors",
+                                      LAUNCH_EX_FAILED);
+    }
+}
+
+static void
+_srt_process_manager_dump_parameters (SrtProcessManager *self,
+                                      const char * const *argv,
+                                      const char * const *envp)
+{
+  size_t i;
+
+  g_debug ("Command-line:");
+
+  for (i = 0; argv != NULL && argv[i] != NULL; i++)
+    {
+      g_autofree gchar *quoted = NULL;
+
+      quoted = g_shell_quote (argv[i]);
+      g_debug ("\t%s", quoted);
+    }
+
+  g_debug ("Environment:");
+
+  for (i = 0; envp != NULL && envp[i] != NULL; i++)
+    {
+      g_autofree gchar *quoted = NULL;
+
+      quoted = g_shell_quote (envp[i]);
+      g_debug ("\t%s", quoted);
+    }
+
+  g_debug ("Inherited file descriptors:");
+
+  if (self->pass_fds != NULL)
+    {
+      for (i = 0; i < self->pass_fds->len; i++)
+        g_debug ("\t%d", g_array_index (self->pass_fds, int, i));
+    }
+  else
+    {
+      g_debug ("\t(none)");
+    }
+
+  g_debug ("Redirections:");
+
+  if (self->assign_fds != NULL)
+    {
+      for (i = 0; i < self->assign_fds->len; i++)
+        {
+          const AssignFd *item = &g_array_index (self->assign_fds, AssignFd, i);
+          g_autofree gchar *description = NULL;
+
+          description = _srt_describe_fd (item->source);
+
+          if (description != NULL)
+            g_debug ("\t%d>&%d (%s)", item->target, item->source, description);
+          else
+            g_debug ("\t%d>&%d", item->target, item->source);
+        }
+    }
+  else
+    {
+      g_debug ("\t(none)");
+    }
+}
+
+static pid_t global_child_pid = 0;
+
+static int forwarded_signals[] =
+{
+  SIGHUP,
+  SIGINT,
+  SIGQUIT,
+  SIGTERM,
+  SIGUSR1,
+  SIGUSR2,
+};
+
+/* Only do async-signal-safe things here: see signal-safety(7) */
+static void
+terminate_child_cb (int signum)
+{
+  if (global_child_pid != 0)
+    {
+      /* pass it on to the child we're going to wait for */
+      kill (global_child_pid, signum);
+    }
+  else
+    {
+      /* guess I'll just die, then */
+      signal (signum, SIG_DFL);
+      raise (signum);
+    }
+}
+
+/*
+ * _srt_process_manager_run:
+ * @self: The process manager
+ * @argv: (array zero-terminated=1): Arguments vector
+ * @envp: (array zero-terminated=1): Environment
+ *
+ * Run the main process given by @argv in an environment given by @envp,
+ * and wait for it to exit. If #SrtProcessManager.subreaper is true,
+ * also wait for all descendant processes to exit.
+ *
+ * After calling this function, #SrtProcessManager.exit_status will be set
+ * (even if this function failed).
+ *
+ * This function may alter global state such as signal handlers,
+ * and is non-reentrant. Only call it from the main thread.
+ *
+ * Returns: %TRUE if the process for @argv was started, even if it
+ *  subsequently exited unsuccessfully or was killed by a signal.
+ */
+gboolean
+_srt_process_manager_run (SrtProcessManager *self,
+                          const char * const *argv,
+                          const char * const *envp,
+                          GError **error)
+{
+  g_autoptr(GError) local_error = NULL;
+  struct sigaction terminate_child_action = {};
+  int wait_status = -1;
+  size_t i;
+
+  g_return_val_if_fail (global_child_pid == 0, FALSE);
+  g_return_val_if_fail (self->exit_status == -1, FALSE);
+
+  g_debug ("Launching child process...");
+
+  /* Respond to common termination signals by killing the child instead of
+   * ourselves */
+  if (self->forward_signals)
+    {
+      terminate_child_action.sa_handler = terminate_child_cb;
+
+      for (i = 0; i < G_N_ELEMENTS (forwarded_signals); i++)
+        sigaction (forwarded_signals[i],
+                   &terminate_child_action,
+                   NULL);
+    }
+
+  self->priv.prgname = g_get_prgname ();
+
+  if (self->assign_fds != NULL)
+    {
+      self->priv.assign_fds = (const AssignFd *) self->assign_fds->data;
+      self->priv.n_assign_fds = self->assign_fds->len;
+    }
+  else
+    {
+      self->priv.n_assign_fds = 0;
+    }
+
+  if (self->pass_fds != NULL)
+    {
+      self->priv.pass_fds = (const int *) self->pass_fds->data;
+      self->priv.n_pass_fds = self->pass_fds->len;
+    }
+  else
+    {
+      self->priv.n_pass_fds = 0;
+    }
+
+  if (self->dump_parameters && _srt_util_is_debugging ())
+    _srt_process_manager_dump_parameters (self, argv, envp);
+
+  fflush (stdout);
+  fflush (stderr);
+
+  /* We use LEAVE_DESCRIPTORS_OPEN to work around a deadlock in older GLib,
+   * see flatpak_close_fds_workaround */
+  if (!g_spawn_async (NULL,   /* working directory */
+                      (char **) argv,
+                      (char **) envp,
+                      (G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD |
+                       G_SPAWN_LEAVE_DESCRIPTORS_OPEN |
+                       G_SPAWN_CHILD_INHERITS_STDIN),
+                      _srt_process_manager_child_setup_cb, self,
+                      &global_child_pid,
+                      &local_error))
+    {
+      if (local_error->domain == G_SPAWN_ERROR
+          && local_error->code == G_SPAWN_ERROR_NOENT)
+        self->exit_status = LAUNCH_EX_NOT_FOUND;
+      else
+        self->exit_status = LAUNCH_EX_CANNOT_INVOKE;
+
+      g_propagate_error (error, g_steal_pointer (&local_error));
+      return FALSE;
+    }
+
+  /* If the parent or child writes to a passed fd and closes it,
+   * don't stand in the way of that. Skip fds 0 (stdin),
+   * 1 (stdout) and 2 (stderr); this code assumes we have moved our original
+   * stdout/stderr to another fd, which will be dealt with as one of the
+   * assign_fds, and we want to keep our current stdin, stdout and
+   * stderr open. */
+  for (i = 0; i < self->priv.n_pass_fds; i++)
+    {
+      int fd = self->priv.pass_fds[i];
+
+      if (fd > 2)
+        close (fd);
+    }
+
+  /* Same for reassigned fds, notably our original stdout and stderr */
+  for (i = 0; i < self->priv.n_assign_fds; i++)
+    {
+      int fd = self->priv.assign_fds[i].source;
+
+      if (fd > 2)
+        close (fd);
+    }
+
+  /* Reap child processes until child_pid exits */
+  if (!_srt_wait_for_child_processes (global_child_pid, &wait_status, error))
+    {
+      self->exit_status = LAUNCH_EX_CANNOT_REPORT;
+      return FALSE;
+    }
+
+  global_child_pid = 0;
+  self->exit_status = _srt_wait_status_to_exit_status (wait_status);
+
+  /* Wait for the other child processes, if any, possibly killing them.
+   * Note that this affects whether we return FALSE and set the error,
+   * but doesn't affect self->exit_status. */
+  if (self->terminate_grace_usec >= 0)
+    return _srt_subreaper_terminate_all_child_processes (self->terminate_wait_usec,
+                                                         self->terminate_grace_usec,
+                                                         error);
+  else
+    return _srt_wait_for_child_processes (0, NULL, error);
 }
