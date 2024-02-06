@@ -125,6 +125,8 @@ libsteamrt_internals = [
 # Modules that are needed by bin/ or pressure-vessel/ but not by the
 # library API
 libsteamrt_static_extras = [
+    'fdwalk.c',
+    'fdwalk-internal.h',
     'file-lock.c',
     'file-lock-internal.h',
     'portal-listener.c',

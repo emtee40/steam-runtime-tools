@@ -35,6 +35,7 @@
 #include <gio/gio.h>
 
 #include "steam-runtime-tools/glib-backports-internal.h"
+#include "steam-runtime-tools/fdwalk-internal.h"
 #include "steam-runtime-tools/file-lock-internal.h"
 #include "steam-runtime-tools/launcher-internal.h"
 #include "steam-runtime-tools/log-internal.h"
@@ -116,7 +117,7 @@ child_setup_cb (gpointer user_data)
   if (data != NULL)
     {
       /* Make all other file descriptors close-on-exec */
-      flatpak_close_fds_workaround (3);
+      _srt_fdwalk_set_cloexec (3);
 
       for (j = 0; j < data->n_pass_fds; j++)
         {
@@ -1354,8 +1355,8 @@ main (int argc,
   fflush (stdout);
   fflush (stderr);
 
-  /* We use LEAVE_DESCRIPTORS_OPEN to work around a deadlock in older GLib,
-   * see flatpak_close_fds_workaround */
+  /* We use LEAVE_DESCRIPTORS_OPEN to work around a deadlock in older
+   * GLib versions, see flatpak_close_fds_workaround */
   if (!g_spawn_async (NULL,   /* working directory */
                       (char **) wrapped_command->argv->pdata,
                       wrapped_command->envp,
