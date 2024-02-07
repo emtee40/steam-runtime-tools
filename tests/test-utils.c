@@ -317,3 +317,40 @@ _srt_tests_skip_if_really_in_steam_runtime (void)
 
   return FALSE;
 }
+
+void
+assert_fd_open (int fd)
+{
+  g_assert_no_errno (fcntl (fd, F_GETFD));
+}
+
+void
+assert_fd_cloexec (int fd)
+{
+  int flags;
+
+  g_assert_no_errno ((flags = fcntl (fd, F_GETFD)));
+  g_assert_cmpint ((flags & FD_CLOEXEC), ==, FD_CLOEXEC);
+}
+
+void
+assert_fd_not_cloexec (int fd)
+{
+  int flags;
+
+  g_assert_no_errno ((flags = fcntl (fd, F_GETFD)));
+  g_assert_cmpint ((flags & FD_CLOEXEC), ==, 0);
+}
+
+void
+assert_fd_closed (int fd)
+{
+  int res;
+  int saved_errno;
+
+  errno = 0;
+  res = fcntl (fd, F_GETFD);
+  saved_errno = errno;
+  g_assert_cmpint (res, ==, -1);
+  g_assert_cmpint (saved_errno, ==, EBADF);
+}

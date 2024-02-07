@@ -51,3 +51,8 @@ gchar *_srt_global_setup_sysroots (const char *argv0);
 gboolean _srt_global_teardown_sysroots (void);
 
 gboolean _srt_tests_skip_if_really_in_steam_runtime (void);
+
+void assert_fd_open (int fd);
+void assert_fd_cloexec (int fd);
+void assert_fd_not_cloexec (int fd);
+void assert_fd_closed (int fd);

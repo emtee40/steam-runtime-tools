@@ -39,6 +39,7 @@
 
 #include "steam-runtime-tools/glib-backports-internal.h"
 #include "steam-runtime-tools/input-device-internal.h"
+#include "steam-runtime-tools/missing-internal.h"
 #include "steam-runtime-tools/runtime-internal.h"
 #include "steam-runtime-tools/utils-internal.h"
 #include "test-utils.h"
@@ -119,6 +120,68 @@ test_bits_set (Fixture *f,
 {
   g_assert_true (_srt_all_bits_set (0xff, 0x01 | 0x02 | 0x10));
   g_assert_false (_srt_all_bits_set (0x51, 0x01 | 0x02 | 0x10));
+}
+
+static void
+test_close_range (Fixture *f,
+                  gconstpointer context)
+{
+  glnx_autofd int fd = -1;
+  int res;
+  int saved_errno;
+
+  /* Intentionally not O_CLOEXEC */
+  fd = open ("/dev/null", O_RDWR);
+
+  assert_fd_open (fd);
+  assert_fd_not_cloexec (fd);
+
+  res = close_range (fd, fd, CLOSE_RANGE_CLOEXEC);
+  saved_errno = errno;
+
+  if (res == 0)
+    {
+      assert_fd_cloexec (fd);
+      g_test_message ("close_range() marked fd close-on-exec");
+    }
+  else if (saved_errno == EINVAL)
+    {
+      assert_fd_not_cloexec (fd);
+      g_test_incomplete ("close_range(fd, fd, CLOEXEC) raised EINVAL "
+                         "(expected on Linux < 5.11)");
+    }
+  else if (saved_errno == ENOSYS)
+    {
+      assert_fd_not_cloexec (fd);
+      g_test_incomplete ("close_range(fd, fd, CLOEXEC) raised ENOSYS "
+                         "(expected on Linux < 5.9)");
+    }
+  else
+    {
+      g_test_incomplete_printf ("Unexpected failure in close_range(fd, fd, CLOEXEC): %s",
+                         g_strerror (saved_errno));
+    }
+
+  res = close_range (fd, fd, 0);
+  saved_errno = errno;
+
+  if (res == 0)
+    {
+      assert_fd_closed (fd);
+      g_test_message ("close_range() closed fd");
+      fd = -1;
+    }
+  else if (saved_errno == ENOSYS)
+    {
+      assert_fd_open (fd);
+      g_test_incomplete ("close_range(fd, fd, 0) raised ENOSYS "
+                         "(expected on Linux < 5.9)");
+    }
+  else
+    {
+      g_test_incomplete_printf ("Unexpected failure in close_range(fd, fd, 0): %s",
+                                g_strerror (saved_errno));
+    }
 }
 
 static void
@@ -1398,6 +1461,8 @@ main (int argc,
   g_test_add ("/utils/avoid-gvfs", Fixture, NULL, setup, test_avoid_gvfs, teardown);
   g_test_add ("/utils/bits-set", Fixture, NULL,
               setup, test_bits_set, teardown);
+  g_test_add ("/utils/close-range", Fixture, NULL,
+              setup, test_close_range, teardown);
   g_test_add ("/utils/describe-fd", Fixture, NULL,
               setup, test_describe_fd, teardown);
   g_test_add ("/utils/dir-iter", Fixture, NULL,
