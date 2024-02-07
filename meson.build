@@ -250,6 +250,22 @@ conf_data.set(
 conf_data.set('api_major', api_major)
 conf_data.set('abi_major', abi_major)
 
+check_cflags = ['-D_GNU_SOURCE']
+
+foreach function : [
+  'close_range',
+]
+  macro = 'HAVE_' + function.underscorify().to_upper()
+  conf_data.set(macro, c_compiler.has_function(function, args: check_cflags) ? 1 : false)
+endforeach
+
+foreach header : [
+  'linux/close_range.h',
+]
+  macro = 'HAVE_' + header.underscorify().to_upper()
+  conf_data.set(macro, c_compiler.check_header(header, args: check_cflags) ? 1 : false)
+endforeach
+
 if get_option('multiarch_tuple') != ''
   multiarch = get_option('multiarch_tuple')
 elif host_machine.cpu_family() == 'x86_64'
