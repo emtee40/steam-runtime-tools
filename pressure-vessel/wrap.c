@@ -430,6 +430,8 @@ opt_share_home_cb (const gchar *option_name,
                    gpointer data,
                    GError **error)
 {
+  g_message ("Sharing/unsharing $HOME as a result of %s", option_name);
+
   if (g_strcmp0 (option_name, "--share-home") == 0)
     opt_share_home = TRISTATE_YES;
   else if (g_strcmp0 (option_name, "--unshare-home") == 0)
@@ -882,6 +884,28 @@ main (int argc,
                                                        TRUE);
 
   opt_share_home = tristate_environment ("PRESSURE_VESSEL_SHARE_HOME");
+
+  switch (opt_share_home)
+    {
+      case TRISTATE_YES:
+        g_message ("Sharing $HOME as a result of %s=%s",
+                   "PRESSURE_VESSEL_SHARE_HOME", getenv ("PRESSURE_VESSEL_SHARE_HOME"));
+        break;
+
+      case TRISTATE_NO:
+        g_message ("Unsharing $HOME as a result of %s=%s",
+                   "PRESSURE_VESSEL_SHARE_HOME", getenv ("PRESSURE_VESSEL_SHARE_HOME"));
+        break;
+
+      case TRISTATE_MAYBE:
+        g_message ("Unresolved whether to share $HOME as a result of %s=%s",
+                   "PRESSURE_VESSEL_SHARE_HOME", getenv ("PRESSURE_VESSEL_SHARE_HOME"));
+        break;
+
+      default:
+        g_warn_if_reached ();
+    }
+
   opt_gc_runtimes = _srt_boolean_environment ("PRESSURE_VESSEL_GC_RUNTIMES", TRUE);
   opt_generate_locales = _srt_boolean_environment ("PRESSURE_VESSEL_GENERATE_LOCALES", TRUE);
 
@@ -1047,25 +1071,30 @@ main (int argc,
 
   if (opt_share_home == TRISTATE_YES)
     {
+      g_message ("Sharing $HOME for reasons that should be shown above");
       home_mode = PV_HOME_MODE_SHARED;
     }
   else if (opt_home)
     {
+      g_message ("Unsharing $HOME for reasons that should be shown above");
       home_mode = PV_HOME_MODE_PRIVATE;
       private_home = g_strdup (opt_home);
     }
   else if (opt_share_home == TRISTATE_MAYBE)
     {
+      g_message ("Sharing $HOME because that's the default");
       home_mode = PV_HOME_MODE_SHARED;
     }
   else if (opt_freedesktop_app_id)
     {
+      g_message ("Unsharing $HOME and using fdo app ID %s", opt_freedesktop_app_id);
       home_mode = PV_HOME_MODE_PRIVATE;
       private_home = g_build_filename (home, ".var", "app",
                                        opt_freedesktop_app_id, NULL);
     }
   else if (steam_app_id != NULL)
     {
+      g_message ("Unsharing $HOME and using Steam app ID %s", steam_app_id);
       home_mode = PV_HOME_MODE_PRIVATE;
       opt_freedesktop_app_id = g_strdup_printf ("com.steampowered.App%s",
                                                 steam_app_id);
@@ -1074,6 +1103,7 @@ main (int argc,
     }
   else if (opt_batch)
     {
+      g_message ("Unsharing $HOME in batch mode");
       home_mode = PV_HOME_MODE_TRANSIENT;
       private_home = NULL;
       g_info ("Unsharing the home directory without choosing a valid "
