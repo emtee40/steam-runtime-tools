@@ -67,3 +67,4 @@ gboolean _srt_util_restore_saved_fd (int saved_fd,
                                      GError **error);
 gboolean _srt_util_is_verbose (void);
 gboolean _srt_util_is_debugging (void);
+gboolean _srt_util_exclusively_journal_output (void);

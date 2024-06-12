@@ -222,7 +222,8 @@ run (int argc,
                                  g_steal_pointer (&opt_log_directory),
                                  opt_max_bytes,
                                  g_steal_fd (&original_stderr),
-                                 opt_auto_terminal,
+                                 (opt_auto_terminal
+                                  && !_srt_util_exclusively_journal_output ()),
                                  opt_terminal_fd);
 
   if (argc >= 2)

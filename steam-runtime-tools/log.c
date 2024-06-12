@@ -727,3 +727,9 @@ _srt_util_is_debugging (void)
 {
   return !!(log_settings.flags & SRT_LOG_FLAGS_DEBUG);
 }
+
+gboolean
+_srt_util_exclusively_journal_output (void)
+{
+  return !!(log_settings.flags & SRT_LOG_FLAGS_JOURNAL);
+}
