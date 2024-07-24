@@ -1439,6 +1439,8 @@ main (int argc, char **argv)
         }
     }
 
+    capsule_warn( "this is a mock warning, please ignore" );
+
     if( optind >= argc )
     {
         capsule_warn( "One or more patterns must be provided" );
