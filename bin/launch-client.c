@@ -956,9 +956,9 @@ main (int argc,
   glnx_autofd int original_stdout_fd = -1;
   g_autoptr(GDBusConnection) session_bus = NULL;
   g_autoptr(GDBusConnection) peer_connection = NULL;
-  g_auto(GVariantBuilder) fd_builder = {};
-  g_auto(GVariantBuilder) env_builder = {};
-  g_auto(GVariantBuilder) options_builder = {};
+  g_auto(GVariantBuilder) fd_builder = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{uh}"));
+  g_auto(GVariantBuilder) env_builder = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("a{ss}"));
+  g_auto(GVariantBuilder) options_builder = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
   g_autoptr(AutoUnixFDList) fd_list = NULL;
   g_autoptr(GHashTable) pty_bridges = NULL;
   G_GNUC_UNUSED g_autoptr(GVariant) reply = NULL;
@@ -1437,9 +1437,7 @@ main (int argc,
       if (api == &launcher_api
           || (api == &subsandbox_api && get_portal_version () >= 5))
         {
-          GVariantBuilder strv_builder;
-
-          g_variant_builder_init (&strv_builder, G_VARIANT_TYPE_STRING_ARRAY);
+          GVariantBuilder strv_builder = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_STRING_ARRAY);
 
           while (g_hash_table_iter_next (&iter, &key, &value))
             {

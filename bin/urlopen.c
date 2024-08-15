@@ -73,14 +73,13 @@ open_with_portal (const char *uri_or_filename,
       const gchar *portal_iface_name = "org.freedesktop.portal.OpenURI";
       const gchar *method_name = NULL;
       GVariant *arguments = NULL;   /* floating */
-      g_auto(GVariantBuilder) opt_builder = {};
+      g_auto(GVariantBuilder) opt_builder = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
       g_autoptr(AutoUnixFDList) fd_list = NULL;
       g_autoptr(GFile) file = NULL;
       g_autoptr(GVariant) result = NULL;
 
       g_debug ("Trying the D-Bus desktop portal");
 
-      g_variant_builder_init (&opt_builder, G_VARIANT_TYPE_VARDICT);
       file = g_file_new_for_commandline_arg (uri_or_filename);
 
       if (g_file_is_native (file))
