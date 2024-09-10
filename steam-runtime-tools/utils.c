@@ -826,6 +826,80 @@ _srt_struct_stat_devino_equal (gconstpointer p1,
   return _srt_is_same_stat (p1, p2);
 }
 
+static gboolean
+is_steam_running (const char *steampipe,
+                  GError **error)
+{
+  g_auto(SrtDirIter) iter = SRT_DIR_ITER_CLEARED;
+  g_autofree char *fds_dir = NULL;
+  g_autofree char *pid_path = NULL;
+  g_autofree char *pid_s = NULL;
+  char *pid_end;
+  gulong pid;
+  struct dirent *dent;
+  struct stat steampipe_st;
+
+  if (!glnx_fstatat (AT_FDCWD, steampipe, &steampipe_st, 0, error))
+    return FALSE;
+
+  pid_path = g_build_filename (g_get_home_dir (), ".steam", "steam.pid", NULL);
+  pid_s = glnx_file_get_contents_utf8_at (AT_FDCWD, pid_path, NULL, NULL, error);
+  if (pid_s == NULL)
+    return FALSE;
+
+  pid = strtoul (pid_s, &pid_end, 10);
+  if (pid_s == pid_end)
+    {
+      g_autofree char *escaped = g_strescape (pid_s, NULL);
+      return glnx_throw (error, "Invalid pid in %s: '%s'", pid_path, escaped);
+    }
+
+  /* Make sure the pid listed in steam.pid is actually Steam by checking if it
+   * has steam.pipe open */
+
+  fds_dir = g_strdup_printf ("/proc/%lu/fd", pid);
+  if (!_srt_dir_iter_init_at (&iter,
+                              AT_FDCWD,
+                              fds_dir,
+                              SRT_DIR_ITER_FLAGS_ENSURE_DTYPE,
+                              NULL,
+                              error))
+    return FALSE;
+
+  while (TRUE)
+    {
+      g_autoptr(GError) local_error = NULL;
+      struct stat entry_st;
+
+      if (!_srt_dir_iter_next_dent (&iter, &dent, NULL, error))
+        return FALSE;
+      else if (dent == NULL)
+        break;
+
+      if (!g_ascii_isdigit (dent->d_name[0]) || dent->d_type != DT_LNK)
+        continue;
+
+      if (!glnx_fstatat (iter.real_iter.fd,
+                         dent->d_name,
+                         &entry_st,
+                         0,
+                         &local_error))
+        {
+          g_debug ("Error scanning %s: %s", fds_dir, local_error->message);
+          continue;
+        }
+
+      if (_srt_is_same_stat (&steampipe_st, &entry_st))
+        return TRUE;
+    }
+
+  return glnx_throw (error,
+                     "Process %lu from %s does not have %s open",
+                     pid,
+                     pid_path,
+                     steampipe);
+}
+
 /*
  * _srt_steam_command_via_pipe:
  * @arguments: (not nullable) (element-type utf8) (transfer none): An array
@@ -862,6 +936,11 @@ _srt_steam_command_via_pipe (const char * const *arguments,
     length = g_strv_length ((gchar **) arguments);
 
   steampipe = g_build_filename (g_get_home_dir (), ".steam", "steam.pipe", NULL);
+  if (!is_steam_running (steampipe, error))
+    {
+      g_prefix_error (error, "Steam is not running: ");
+      return FALSE;
+    }
 
   fd = open (steampipe, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
 
