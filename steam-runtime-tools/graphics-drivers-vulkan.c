@@ -1912,6 +1912,48 @@ srt_vulkan_layer_resolve_library_path (SrtVulkanLayer *self)
 }
 
 /**
+ * srt_vulkan_layer_is_enabled_in_environment:
+ * @self: A Vulkan layer
+ *
+ * Check whether this implicit layer should be enabled based on the given
+ * environment, according to the layer's environment variable configuration.
+ *
+ * Explicit layers do not support the used configuration options, and thus this
+ * function's result should not be considered in that case.
+ *
+ * Returns: %TRUE if the layer should be considered enabled
+ */
+gboolean
+srt_vulkan_layer_is_enabled_in_environment (SrtVulkanLayer *self,
+                                            GStrv env)
+{
+  const EnvironmentVariable *enable = &self->parent.enable_env_var;
+  const EnvironmentVariable *disable = &self->parent.disable_env_var;
+
+  if (enable->name != NULL && enable->value != NULL)
+    {
+      const char *given_value = g_environ_getenv (env, enable->name);
+      if (g_strcmp0 (given_value, enable->value) != 0)
+        return FALSE;
+    }
+
+  if (disable->name != NULL && disable->value != NULL)
+    {
+      const char *given_value = g_environ_getenv (env, disable->name);
+      if (g_strcmp0 (given_value, disable->value) == 0)
+        return FALSE;
+    }
+  else
+    {
+      g_warning ("Layer '%s' missing 'disable_environment'",
+                 self->parent.json_path);
+    }
+
+  return TRUE;
+}
+
+
+/**
  * srt_vulkan_layer_check_error:
  * @self: The layer
  * @error: Used to return details if the layer description could not be loaded

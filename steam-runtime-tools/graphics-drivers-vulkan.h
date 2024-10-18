@@ -109,6 +109,9 @@ SrtLoadableIssues srt_vulkan_layer_get_issues (SrtVulkanLayer *self);
 _SRT_PUBLIC
 SrtVulkanLayer *srt_vulkan_layer_new_replace_library_path (SrtVulkanLayer *self,
                                                            const char *path);
+_SRT_PUBLIC
+gboolean srt_vulkan_layer_is_enabled_in_environment (SrtVulkanLayer *self,
+                                                     GStrv env);
 #ifndef __GTK_DOC_IGNORE__
 _SRT_PUBLIC
 G_DEPRECATED_FOR (srt_system_info_list_explicit_vulkan_layers or

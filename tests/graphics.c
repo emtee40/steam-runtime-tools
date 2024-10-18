@@ -1893,6 +1893,10 @@ typedef struct
   const gchar *library_arch;
   const gchar *api_version;
   const gchar *component_layers[5];
+  struct {
+    const gchar *name;
+    const gchar *value;
+  } enable_env, disable_env;
   /* This needs to be an explicit value because, if in input we had a single
    * JSON with multiple layers, we write it to the filesystem as separated JSON
    * files. So the output is not always exactly the same as the input JSON */
@@ -1993,11 +1997,30 @@ static const VulkanLayersTest vulkan_layers_test[] =
     .implicit_layers =
     {
       {
+        .name = "VK_LAYER_optout",
+        .description = "Vulkan opt-out layer",
+        .library_path = "libOptOut.so",
+        .api_version = "1.0.13",
+        .json_to_compare = "home/debian/.local/share/vulkan/implicit_layer.d/optout.json",
+        .disable_env = {
+          .name = "DISABLE_VK_LAYER_OPTOUT",
+          .value = "1",
+        },
+      },
+      {
         .name = "VK_LAYER_VALVE_steam_overlay_64",
         .description = "Steam Overlay Layer",
         .library_path = "/home/debian/.local/share/Steam/ubuntu12_64/steamoverlayvulkanlayer.so",
         .api_version = "1.2.136",
         .json_to_compare = "home/debian/.local/share/vulkan/implicit_layer.d/steamoverlay_x86_64.json",
+        .enable_env = {
+          .name = "ENABLE_VK_LAYER_VALVE_steam_overlay_1",
+          .value = "1",
+        },
+        .disable_env = {
+          .name = "DISABLE_VK_LAYER_VALVE_steam_overlay_1",
+          .value = "1",
+        },
       },
       {
         .name = "VK_LAYER_first",
@@ -2143,6 +2166,14 @@ static const VulkanLayersTest vulkan_layers_test[] =
         .description = "Vulkan Hud Overlay",
         .library_path = "/usr/lib/extensions/vulkan/$LIB/mangohud/libMangoHud.so",
         .api_version = "1.2.135",
+        .enable_env = {
+          .name = "MANGOHUD",
+          .value = "1",
+        },
+        .disable_env = {
+          .name = "DISABLE_MANGOHUD",
+          .value = "1",
+        },
       },
     },
   },
@@ -2228,6 +2259,30 @@ _test_layer_values (SrtVulkanLayer *layer,
       input_contents = json_generator_to_data (generator, NULL);
 
       g_assert_cmpstr (input_contents, ==, output_contents);
+    }
+
+  if (test->disable_env.name != NULL)
+    {
+      g_auto(GStrv) env = NULL;
+      gboolean is_optout = test->enable_env.name == NULL;
+
+      g_assert_nonnull (test->disable_env.value);
+      if (!is_optout)
+        g_assert_nonnull (test->enable_env.value);
+
+      g_assert_cmpint (srt_vulkan_layer_is_enabled_in_environment (layer, env),
+                       ==, is_optout);
+
+      if (!is_optout)
+        {
+          env = g_environ_setenv (env, test->enable_env.name,
+                                  test->enable_env.value, TRUE);
+          g_assert_true (srt_vulkan_layer_is_enabled_in_environment (layer, env));
+        }
+
+      env = g_environ_setenv (env, test->disable_env.name,
+                              test->disable_env.value, TRUE);
+      g_assert_false (srt_vulkan_layer_is_enabled_in_environment (layer, env));
     }
 }
 

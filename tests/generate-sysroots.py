@@ -529,6 +529,27 @@ with open(
 
 with open(
     ('debian10/home/debian/.local/share/vulkan/implicit_layer.d/'
+     'optout.json'),
+    'w',
+) as writer:
+    writer.write('''\
+{
+  "file_format_version": "1.0.0",
+  "layer": {
+    "name" : "VK_LAYER_optout",
+    "type" : "INSTANCE",
+    "library_path" : "libOptOut.so",
+    "api_version" : "1.0.13",
+    "implementation_version" : "1",
+    "description" : "Vulkan opt-out layer",
+    "disable_environment": {
+      "DISABLE_VK_LAYER_OPTOUT": "1"
+    }
+  }
+}''')
+
+with open(
+    ('debian10/home/debian/.local/share/vulkan/implicit_layer.d/'
      'steamoverlay_x86_64.json'),
     'w'
 ) as writer:

@@ -5136,6 +5136,7 @@ collect_vulkan_layers (PvRuntime *self,
                        GPtrArray *libdir_patterns,
                        RuntimeArchitecture *arch,
                        const gchar *dir_name,
+                       gboolean explicit,
                        GError **error)
 {
   /* We don't have to use multiple directories unless there are
@@ -5164,6 +5165,15 @@ collect_vulkan_layers (PvRuntime *self,
 
       if (!srt_vulkan_layer_check_error (layer, NULL))
         continue;
+
+      if (!explicit
+          && !srt_vulkan_layer_is_enabled_in_environment (layer,
+                                                          self->original_environ))
+        {
+          g_debug ("Skipping disabled Vulkan layer '%s'",
+                   srt_vulkan_layer_get_json_path (layer));
+          continue;
+        }
 
       /* For meta-layers we don't have a library path */
       if (srt_vulkan_layer_get_library_path(layer) == NULL)
@@ -7607,12 +7617,14 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
             {
               g_debug ("Collecting Vulkan explicit layers from provider...");
               if (!collect_vulkan_layers (self, provider_stack->vulkan_exp_layer_details,
-                                          patterns, arch, "vulkan_exp_layer", error))
+                                          patterns, arch, "vulkan_exp_layer", TRUE,
+                                          error))
                 return FALSE;
 
               g_debug ("Collecting Vulkan implicit layers from provider...");
               if (!collect_vulkan_layers (self, provider_stack->vulkan_imp_layer_details,
-                                          patterns, arch, "vulkan_imp_layer", error))
+                                          patterns, arch, "vulkan_imp_layer", FALSE,
+                                          error))
                 return FALSE;
             }
 
