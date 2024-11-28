@@ -34,6 +34,7 @@
 #include "wrap-context.h"
 #include "wrap-discord.h"
 #include "wrap-home.h"
+#include "wrap-openxr.h"
 #include "wrap-pipewire.h"
 
 gchar *pv_wrap_check_bwrap (gboolean only_prepare,
