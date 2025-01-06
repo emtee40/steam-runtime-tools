@@ -47,6 +47,7 @@ libsteamrt_sources = [
     'graphics-drivers-dri.c',
     'graphics-drivers-egl.c',
     'graphics-drivers-glx.c',
+    'graphics-drivers-openxr-1.c',
     'graphics-drivers-vaapi.c',
     'graphics-drivers-vdpau.c',
     'graphics-drivers-vulkan.c',

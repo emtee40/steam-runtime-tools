@@ -249,6 +249,10 @@ _srt_base_json_graphics_module_write_to_file (SrtBaseJsonGraphicsModule *self,
     member = "ICD";
   else if (which == SRT_TYPE_VULKAN_LAYER)
     member = "layer";
+  else if (which == SRT_TYPE_OPENXR_1_RUNTIME)
+    member = _SRT_GRAPHICS_MANIFEST_MEMBER_OPENXR_1_RUNTIME;
+  else if (which == SRT_TYPE_OPENXR_1_LAYER)
+    member = _SRT_GRAPHICS_MANIFEST_MEMBER_OPENXR_1_LAYER;
   else
     g_return_val_if_reached (FALSE);
 
@@ -474,6 +478,120 @@ _srt_base_json_graphics_module_write_to_file (SrtBaseJsonGraphicsModule *self,
                   json_builder_end_object (builder);
                 }
             }
+            
+          json_builder_end_object (builder);
+        }
+      else if (which == SRT_TYPE_OPENXR_1_RUNTIME)
+        {
+          /* We parse and store all the information defined in file format
+           * version 1.0.0, but nothing beyond that, so we use this version
+           * in our output instead of quoting whatever was in the input. */
+          json_builder_set_member_name (builder, "file_format_version");
+          json_builder_add_string_value (builder, "1.0.0");        
+
+          json_builder_set_member_name (builder, member);
+          json_builder_begin_object (builder);
+            {
+              json_builder_set_member_name (builder, "library_path");
+              json_builder_add_string_value (builder, base->library_path);
+              
+              if (self->name != NULL)
+                {
+                  json_builder_set_member_name (builder, "name");
+                  json_builder_add_string_value (builder, self->name);
+                }
+
+              if (self->functions != NULL)
+                {
+                  g_auto(SrtHashTableIter) iter = SRT_HASH_TABLE_ITER_CLEARED;
+
+                  json_builder_set_member_name (builder, "functions");
+                  json_builder_begin_object (builder);
+                  _srt_hash_table_iter_init_sorted (&iter,
+                                                    self->functions,
+                                                    _srt_generic_strcmp0);
+                  while (_srt_hash_table_iter_next (&iter, &key, &value))
+                    {
+                      json_builder_set_member_name (builder, key);
+                      json_builder_add_string_value (builder, value);
+                    }
+                  json_builder_end_object (builder);
+                }
+            }
+          json_builder_end_object (builder);
+        }
+      else if (which == SRT_TYPE_OPENXR_1_LAYER)
+        {
+          /* We parse and store all the information defined in file format
+           * version 1.0.0, but nothing beyond that, so we use this version
+           * in our output instead of quoting whatever was in the input. */
+          json_builder_set_member_name (builder, "file_format_version");
+          json_builder_add_string_value (builder, "1.0.0");        
+
+          json_builder_set_member_name (builder, member);
+          json_builder_begin_object (builder);
+            {
+              json_builder_set_member_name (builder, "library_path");
+              json_builder_add_string_value (builder, base->library_path);
+
+              json_builder_set_member_name (builder, "name");
+              json_builder_add_string_value (builder, self->name);
+
+              json_builder_set_member_name (builder, "api_version");
+              json_builder_add_string_value (builder, self->api_version);
+
+              json_builder_set_member_name (builder, "implementation_version");
+              json_builder_add_string_value (builder, self->implementation_version);
+
+              json_builder_set_member_name (builder, "description");
+              json_builder_add_string_value (builder, self->description);
+
+              if (self->functions != NULL)
+                {
+                  g_auto(SrtHashTableIter) iter = SRT_HASH_TABLE_ITER_CLEARED;
+
+                  json_builder_set_member_name (builder, "functions");
+                  json_builder_begin_object (builder);
+                  _srt_hash_table_iter_init_sorted (&iter,
+                                                    self->functions,
+                                                    _srt_generic_strcmp0);
+                  while (_srt_hash_table_iter_next (&iter, &key, &value))
+                    {
+                      json_builder_set_member_name (builder, key);
+                      json_builder_add_string_value (builder, value);
+                    }
+                  json_builder_end_object (builder);
+                }
+
+              if (self->instance_extensions != NULL)
+                {
+                  json_builder_set_member_name (builder, "instance_extensions");
+                  json_builder_begin_array (builder);
+                  for (l = self->instance_extensions; l != NULL; l = l->next)
+                    {
+                      InstanceExtension *ie = l->data;
+                      json_builder_begin_object (builder);
+                      json_builder_set_member_name (builder, "name");
+                      json_builder_add_string_value (builder, ie->name);
+                      json_builder_set_member_name (builder, "extension_version");
+                      json_builder_add_string_value (builder, ie->spec_version);
+                      json_builder_end_object (builder);
+                    }
+                  json_builder_end_array (builder);
+                }
+
+              if (self->enable_env_var.name != NULL)
+                {
+                  json_builder_set_member_name (builder, "enable_environment");
+                  json_builder_add_string_value (builder, self->enable_env_var.name);
+                }
+
+              if (self->disable_env_var.name != NULL)
+                {
+                  json_builder_set_member_name (builder, "disable_environment");
+                  json_builder_add_string_value (builder, self->disable_env_var.name);
+                }
+            }
           json_builder_end_object (builder);
         }
     }
@@ -565,7 +683,9 @@ _srt_loadable_flag_duplicates (GType which,
   g_return_if_fail (which == SRT_TYPE_VULKAN_ICD
                     || which == SRT_TYPE_EGL_ICD
                     || which == SRT_TYPE_EGL_EXTERNAL_PLATFORM
-                    || which == SRT_TYPE_VULKAN_LAYER);
+                    || which == SRT_TYPE_VULKAN_LAYER
+                    || which == SRT_TYPE_OPENXR_1_RUNTIME
+                    || which == SRT_TYPE_OPENXR_1_LAYER);
 
   loadable_seen = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
 
@@ -580,7 +700,8 @@ _srt_loadable_flag_duplicates (GType which,
 
       if (which == SRT_TYPE_VULKAN_ICD
           || which == SRT_TYPE_EGL_ICD
-          || which == SRT_TYPE_EGL_EXTERNAL_PLATFORM)
+          || which == SRT_TYPE_EGL_EXTERNAL_PLATFORM
+          || which == SRT_TYPE_OPENXR_1_RUNTIME)
         {
           if (resolved_path == NULL)
             continue;
@@ -612,9 +733,12 @@ _srt_loadable_flag_duplicates (GType which,
                 }
             }
         }
-      else if (which == SRT_TYPE_VULKAN_LAYER)
+      else if (which == SRT_TYPE_VULKAN_LAYER
+               || which == SRT_TYPE_OPENXR_1_LAYER)
         {
-          name = srt_vulkan_layer_get_name (l->data);
+          name = which == SRT_TYPE_VULKAN_LAYER
+                  ? srt_vulkan_layer_get_name (l->data)
+                  : srt_openxr_1_layer_get_name (l->data);
 
           if (resolved_path == NULL && name == NULL)
             continue;
@@ -851,7 +975,7 @@ load_manifest_from_json (GType type,
   JsonNode *node;
   JsonObject *object;
   JsonNode *subnode;
-  JsonObject *member_object;
+  JsonObject *member_object = NULL;
   const char *file_format_version;
   const char *api_version = NULL;
   const char *library_path = NULL;
@@ -862,7 +986,9 @@ load_manifest_from_json (GType type,
 
   g_return_if_fail (type == SRT_TYPE_VULKAN_ICD
                     || type == SRT_TYPE_EGL_ICD
-                    || type == SRT_TYPE_EGL_EXTERNAL_PLATFORM);
+                    || type == SRT_TYPE_EGL_EXTERNAL_PLATFORM
+                    || type == SRT_TYPE_OPENXR_1_RUNTIME
+                    || type == SRT_TYPE_OPENXR_1_LAYER);
   g_return_if_fail (SRT_IS_SYSROOT (sysroot));
   g_return_if_fail (list != NULL);
 
@@ -960,9 +1086,8 @@ load_manifest_from_json (GType type,
           goto out;
         }
     }
-  else
+  else if (type == SRT_TYPE_EGL_ICD || type == SRT_TYPE_EGL_EXTERNAL_PLATFORM)
     {
-      g_assert (type == SRT_TYPE_EGL_ICD || type == SRT_TYPE_EGL_EXTERNAL_PLATFORM);
       /*
        * For EGL, all 1.0.x versions are officially backwards compatible
        * with 1.0.0.
@@ -979,6 +1104,26 @@ load_manifest_from_json (GType type,
           goto out;
         }
     }
+  else if (type == SRT_TYPE_OPENXR_1_RUNTIME || type == SRT_TYPE_OPENXR_1_LAYER)
+    {
+      /*
+       * Currently, the OpenXR loader rejects all versions other than 1.0.0:
+       * https://github.com/KhronosGroup/OpenXR-SDK/blob/release-1.1.43/src/loader/manifest_file.cpp#L479-L487
+       * so for now we follow that behavior.
+       */
+      if (!g_str_equal (file_format_version, "1.0.0"))
+        {
+          g_set_error (&error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                       "OpenXR file_format_version in \"%s%s\" is not 1.0.0",
+                       sysroot->path, filename);
+          issues |= SRT_LOADABLE_ISSUES_UNSUPPORTED;
+          goto out;
+        }
+    }
+  else
+    {
+      g_assert_not_reached ();
+    }
 
   subnode = json_object_get_member (object, json_member_name);
 
@@ -994,9 +1139,8 @@ load_manifest_from_json (GType type,
 
   member_object = json_node_get_object (subnode);
 
-  if (type == SRT_TYPE_VULKAN_ICD)
+  if (type == SRT_TYPE_VULKAN_ICD || type == SRT_TYPE_OPENXR_1_LAYER)
     {
-      library_arch = _srt_json_object_get_string_member (member_object, "library_arch");
       api_version = _srt_json_object_get_string_member (member_object, "api_version");
       if (api_version == NULL)
         {
@@ -1006,6 +1150,11 @@ load_manifest_from_json (GType type,
           issues |= SRT_LOADABLE_ISSUES_CANNOT_LOAD;
           goto out;
         }
+    }
+
+  if (type == SRT_TYPE_VULKAN_ICD)
+    {
+      library_arch = _srt_json_object_get_string_member (member_object, "library_arch");
       portability_driver = json_object_get_boolean_member_with_default (member_object,
                                                                         "is_portability_driver",
                                                                         FALSE);
@@ -1076,6 +1225,45 @@ out:
         }
 
       *list = g_list_prepend (*list, ep);
+    }
+  else if (type == SRT_TYPE_OPENXR_1_RUNTIME)
+    {
+      SrtOpenXr1Runtime *rt;
+
+      if (error == NULL)
+        {
+          rt = srt_openxr_1_runtime_load_json (filename, library_path,
+                                               member_object, issues);
+          if (!srt_openxr_1_runtime_check_error (rt, NULL))
+            _srt_base_json_graphics_module_take_original_json (SRT_BASE_JSON_GRAPHICS_MODULE (rt),
+                                                               g_steal_pointer (&contents));
+        }
+      else
+        {
+          rt = srt_openxr_1_runtime_new_error (filename, issues, error);
+        }
+
+      *list = g_list_prepend (*list, rt);
+    }
+  else if (type == SRT_TYPE_OPENXR_1_LAYER)
+    {
+      SrtOpenXr1Layer *layer;
+
+      if (error == NULL)
+        {
+          layer = srt_openxr_1_layer_load_json (filename, library_path,
+                                                api_version, member_object,
+                                                issues);
+          if (!srt_openxr_1_layer_check_error (layer, NULL))
+            _srt_base_json_graphics_module_take_original_json (SRT_BASE_JSON_GRAPHICS_MODULE (layer),
+                                                               g_steal_pointer (&contents));
+        }
+      else
+        {
+          layer = srt_openxr_1_layer_new_error (filename, issues, error);
+        }
+
+      *list = g_list_prepend (*list, layer);
     }
   else
     {

@@ -292,6 +292,16 @@ GList *_srt_load_egl_things (GType which,
                              const char * const *multiarch_tuples,
                              SrtCheckFlags check_flags);
 G_GNUC_INTERNAL
+GList *_srt_load_openxr_1_runtimes (SrtSysroot *sysroot,
+                                    SrtSubprocessRunner *runner,
+                                    const char * const *multiarch_tuples,
+                                    SrtCheckFlags check_flags);
+G_GNUC_INTERNAL
+GList *_srt_load_openxr_1_layers (SrtSysroot *sysroot,
+                                  SrtSubprocessRunner *runner,
+                                  gboolean explicit,
+                                  SrtCheckFlags check_flags);
+G_GNUC_INTERNAL
 GList *_srt_load_vulkan_icds (SrtSysroot *sysroot,
                               SrtSubprocessRunner *runner,
                               const char * const *multiarch_tuples,
@@ -338,6 +348,13 @@ SrtVaApiVersion _srt_va_api_driver_version (int dfd,
 #define _SRT_GRAPHICS_IMPLICIT_VULKAN_LAYER_SUFFIX "vulkan/implicit_layer.d"
 #define _SRT_GRAPHICS_VULKAN_ICD_SUFFIX "vulkan/icd.d"
 
+#define _SRT_GRAPHICS_IMPLICIT_OPENXR_1_LAYER_SUFFIX "openxr/1/api_layers/implicit.d"
+#define _SRT_GRAPHICS_EXPLICIT_OPENXR_1_LAYER_SUFFIX "openxr/1/api_layers/explicit.d"
+#define _SRT_GRAPHICS_OPENXR_1_RUNTIME_SUFFIX "openxr/1"
+
+#define _SRT_GRAPHICS_MANIFEST_MEMBER_OPENXR_1_RUNTIME "runtime"
+#define _SRT_GRAPHICS_MANIFEST_MEMBER_OPENXR_1_LAYER "api_layer"
+
 SrtDriDriver *srt_dri_driver_new (const gchar *library_path,
                                   gboolean is_extra);
 SrtGlxIcd *srt_glx_icd_new (const gchar *library_soname,
@@ -361,6 +378,34 @@ SrtEglExternalPlatform *srt_egl_external_platform_new_error (const gchar *json_p
 SrtEglExternalPlatform *srt_egl_external_platform_new (const gchar *json_path,
                                                        const gchar *library_path,
                                                        SrtLoadableIssues issues);
+SrtOpenXr1Runtime *srt_openxr_1_runtime_new_error (const gchar *json_path,
+                                                   SrtLoadableIssues issues,
+                                                   const GError *error);
+SrtOpenXr1Runtime *srt_openxr_1_runtime_new (const gchar *json_path,
+                                             const gchar *name,
+                                             const gchar *library_path,
+                                             SrtLoadableIssues issues);
+SrtOpenXr1Runtime *srt_openxr_1_runtime_load_json (const gchar *json_path,
+                                                   const gchar *library_path,
+                                                   JsonObject *runtime_object,
+                                                   SrtLoadableIssues issues);
+SrtOpenXr1Layer *srt_openxr_1_layer_new_error (const gchar *json_path,
+                                               SrtLoadableIssues issues,
+                                               const GError *error);
+SrtOpenXr1Layer *srt_openxr_1_layer_new (const gchar *json_path,
+                                         const gchar *name,
+                                         const gchar *library_path,
+                                         const gchar *api_version,
+                                         const gchar *implementation_version,
+                                         const gchar *description,
+                                         const gchar *enable_environment,
+                                         const gchar *disable_environment,
+                                         SrtLoadableIssues issues);
+SrtOpenXr1Layer *srt_openxr_1_layer_load_json (const gchar *json_path,
+                                               const gchar *library_path,
+                                               const gchar *api_version,
+                                               JsonObject *layer_object,
+                                               SrtLoadableIssues issues);
 SrtVulkanIcd *srt_vulkan_icd_new_error (const gchar *json_path,
                                         SrtLoadableIssues issues,
                                         const GError *error);
