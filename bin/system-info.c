@@ -891,9 +891,159 @@ print_glx_details (JsonBuilder *builder,
 }
 
 static void
-print_layer_details (JsonBuilder *builder,
-                     GList *layer_list,
-                     gboolean explicit)
+print_openxr_1_layer_details (JsonBuilder *builder,
+                              GList *layer_list,
+                              gboolean explicit)
+{
+  GList *iter;
+  const gchar *member_name;
+  const gchar *library_path;
+  SrtLoadableIssues loadable_issues = SRT_LOADABLE_ISSUES_NONE;
+
+  if (explicit)
+    member_name = "explicit_layers";
+  else
+    member_name = "implicit_layers";
+
+  json_builder_set_member_name (builder, member_name);
+  json_builder_begin_array (builder);
+    {
+      for (iter = layer_list; iter != NULL; iter = iter->next)
+      {
+        g_autoptr(GError) error = NULL;
+        json_builder_begin_object (builder);
+        json_builder_set_member_name (builder, "json_path");
+        json_builder_add_string_value (builder,
+                                       srt_openxr_1_layer_get_json_path (iter->data));
+        if (srt_openxr_1_layer_check_error (iter->data, &error))
+          {
+            json_builder_set_member_name (builder, "name");
+            json_builder_add_string_value (builder,
+                                           srt_openxr_1_layer_get_name (iter->data));
+            json_builder_set_member_name (builder, "description");
+            json_builder_add_string_value (builder,
+                                           srt_openxr_1_layer_get_description (iter->data));
+            json_builder_set_member_name (builder, "api_version");
+            json_builder_add_string_value (builder,
+                                           srt_openxr_1_layer_get_api_version (iter->data));
+            json_builder_set_member_name (builder, "implementation_version");
+            json_builder_add_string_value (builder,
+                                           srt_openxr_1_layer_get_implementation_version (iter->data));
+            library_path = srt_openxr_1_layer_get_library_path (iter->data);
+            if (library_path != NULL)
+              {
+                g_autofree gchar *tmp = NULL;
+
+                json_builder_set_member_name (builder, "library_path");
+                json_builder_add_string_value (builder, library_path);
+
+                tmp = srt_openxr_1_layer_resolve_library_path (iter->data);
+                if (g_strcmp0 (library_path, tmp) != 0)
+                  {
+                    json_builder_set_member_name (builder, "dlopen");
+                    json_builder_add_string_value (builder, tmp);
+                  }
+              }
+          }
+        else
+          {
+            json_builder_set_member_name (builder, "error-domain");
+            json_builder_add_string_value (builder,
+                                           g_quark_to_string (error->domain));
+            json_builder_set_member_name (builder, "error-code");
+            json_builder_add_int_value (builder, error->code);
+            json_builder_set_member_name (builder, "error");
+            json_builder_add_string_value (builder, error->message);
+          }
+
+        json_builder_set_member_name (builder, "issues");
+        json_builder_begin_array (builder);
+        loadable_issues = srt_openxr_1_layer_get_issues (iter->data);
+        jsonify_loadable_issues (builder, loadable_issues);
+        json_builder_end_array (builder);
+        json_builder_end_object (builder);
+      }
+    }
+
+  json_builder_end_array (builder);
+}
+
+static void
+print_openxr_1_details (JsonBuilder *builder,
+                        GList *runtime_list,
+                        GList *explicit_layer_list,
+                        GList *implicit_layer_list)
+{
+  json_builder_set_member_name (builder, "openxr_1");
+  json_builder_begin_object (builder);
+  json_builder_set_member_name (builder, "runtimes");
+  json_builder_begin_array (builder);
+
+  for (; runtime_list != NULL; runtime_list = runtime_list->next)
+    {
+      g_autoptr(GError) error = NULL;
+      SrtOpenXr1Runtime *rt = runtime_list->data;
+      SrtLoadableIssues loadable_issues = SRT_LOADABLE_ISSUES_NONE;
+
+      json_builder_begin_object (builder);
+      json_builder_set_member_name (builder, "json_path");
+      json_builder_add_string_value (builder,
+                                     srt_openxr_1_runtime_get_json_path (rt));
+
+      if (srt_openxr_1_runtime_check_error (rt, &error))
+        {
+          const gchar *library;
+          const gchar *inferred_arch;
+          gchar *tmp;
+
+          library = srt_openxr_1_runtime_get_library_path (rt);
+          json_builder_set_member_name (builder, "library_path");
+          json_builder_add_string_value (builder, library);
+
+          inferred_arch = srt_openxr_1_runtime_get_inferred_arch (rt);
+          if (inferred_arch != NULL)
+            {
+              json_builder_set_member_name (builder, "inferred_arch");
+              json_builder_add_string_value (builder, inferred_arch);
+            }
+
+          tmp = srt_openxr_1_runtime_resolve_library_path (rt);
+
+          if (g_strcmp0 (library, tmp) != 0)
+            {
+              json_builder_set_member_name (builder, "dlopen");
+              json_builder_add_string_value (builder, tmp);
+            }
+
+          g_free (tmp);
+        }
+      else
+        {
+          _srt_json_builder_add_error_members (builder, error);
+          g_clear_error (&error);
+        }
+
+      json_builder_set_member_name (builder, "issues");
+      json_builder_begin_array (builder);
+      loadable_issues = srt_openxr_1_runtime_get_issues (rt);
+      jsonify_loadable_issues (builder, loadable_issues);
+      json_builder_end_array (builder);
+
+      json_builder_end_object (builder);
+    }
+
+  json_builder_end_array (builder);   // openxr_1.runtimes
+
+  print_openxr_1_layer_details (builder, explicit_layer_list, TRUE);
+  print_openxr_1_layer_details (builder, implicit_layer_list, FALSE);
+
+  json_builder_end_object (builder);
+}
+
+static void
+print_vulkan_layer_details (JsonBuilder *builder,
+                            GList *layer_list,
+                            gboolean explicit)
 {
   GList *iter;
   const gchar *member_name;
@@ -1037,6 +1187,7 @@ main (int argc,
 #endif
 
   GList *icds;
+  GList *runtimes;
   GList *desktop_entries;
   const GList *icd_iter;
   SrtDriverFlags extra_driver_flags = SRT_DRIVER_FLAGS_INCLUDE_ALL;
@@ -1553,6 +1704,16 @@ main (int argc,
   json_builder_end_array (builder);   // egl.external_platforms
   json_builder_end_object (builder);  // egl
 
+  runtimes = srt_system_info_list_openxr_1_runtimes (info, multiarch_tuples);
+  explicit_layers = srt_system_info_list_explicit_openxr_1_layers (info);
+  implicit_layers = srt_system_info_list_implicit_openxr_1_layers (info);
+
+  print_openxr_1_details (builder, runtimes, explicit_layers, implicit_layers);
+
+  g_list_free_full (runtimes, g_object_unref);
+  g_list_free_full (explicit_layers, g_object_unref);
+  g_list_free_full (implicit_layers, g_object_unref);
+
   json_builder_set_member_name (builder, "vulkan");
   json_builder_begin_object (builder);
   json_builder_set_member_name (builder, "icds");
@@ -1616,10 +1777,10 @@ main (int argc,
   json_builder_end_array (builder);   // vulkan.icds
 
   explicit_layers = srt_system_info_list_explicit_vulkan_layers (info);
-  print_layer_details (builder, explicit_layers, TRUE);
+  print_vulkan_layer_details (builder, explicit_layers, TRUE);
 
   implicit_layers = srt_system_info_list_implicit_vulkan_layers (info);
-  print_layer_details (builder, implicit_layers, FALSE);
+  print_vulkan_layer_details (builder, implicit_layers, FALSE);
 
   json_builder_end_object (builder);  // vulkan
 

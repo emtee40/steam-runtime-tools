@@ -256,6 +256,19 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
       member = "egl";
       sub_member = "external_platforms";
     }
+  else if (which == SRT_TYPE_OPENXR_1_RUNTIME)
+    {
+      member = "openxr_1";
+      sub_member = "runtimes";
+    }
+  else if (which == SRT_TYPE_VULKAN_LAYER)
+    {
+      member = "openxr_1";
+      if (explicit)
+        sub_member = "explicit_layers";
+      else
+        sub_member = "implicit_layers";
+    }
   else if (which == SRT_TYPE_VULKAN_ICD)
     {
       member = "vulkan";
@@ -306,9 +319,12 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
               const gchar *library_arch = NULL;
               const gchar *api_version = NULL;
               const gchar *implementation_version = NULL;
+              const gchar *enable_environment = NULL;
+              const gchar *disable_environment = NULL;
               gboolean portability_driver = FALSE;
               g_auto(GStrv) component_layers = NULL;
-              SrtVulkanLayer *layer = NULL;
+              SrtOpenXr1Layer *xr_layer = NULL;
+              SrtVulkanLayer *vk_layer = NULL;
               SrtLoadableIssues issues;
               GQuark error_domain;
               gint error_code;
@@ -358,6 +374,12 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
               portability_driver = json_object_get_boolean_member_with_default (json_elem_obj,
                                                                                 "is_portability_driver",
                                                                                 FALSE);
+              enable_environment = json_object_get_string_member_with_default (json_elem_obj,
+                                                                               "enable_environment",
+                                                                               NULL);
+              disable_environment = json_object_get_string_member_with_default (json_elem_obj,
+                                                                                "disable_environment",
+                                                                                NULL);
               issues = srt_get_flags_from_json_array (SRT_TYPE_LOADABLE_ISSUES,
                                                       json_elem_obj,
                                                       "issues",
@@ -379,15 +401,32 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
                    ( (library_path != NULL && component_layers == NULL) ||
                      (library_path == NULL && component_layers != NULL) )))
                 {
-                  layer = srt_vulkan_layer_new (json_path, name, type,
-                                                library_path, library_arch,
-                                                api_version, implementation_version,
-                                                description, component_layers,
-                                                issues);
-                  driver_info = g_list_prepend (driver_info, layer);
+                  vk_layer = srt_vulkan_layer_new (json_path, name, type,
+                                                   library_path, library_arch,
+                                                   api_version, implementation_version,
+                                                   description, component_layers,
+                                                   issues);
+                  driver_info = g_list_prepend (driver_info, vk_layer);
+                }
+              else if (which == SRT_TYPE_OPENXR_1_LAYER &&
+                  (name != NULL &&
+                   api_version != NULL &&
+                   implementation_version != NULL &&
+                   description != NULL &&
+                   library_path != NULL))
+                {
+                  xr_layer = srt_openxr_1_layer_new (json_path, name, library_path,
+                                                     api_version,
+                                                     implementation_version,
+                                                     description,
+                                                     enable_environment,
+                                                     disable_environment,
+                                                     issues);
+                  driver_info = g_list_prepend (driver_info, xr_layer);
                 }
               else if ((which == SRT_TYPE_EGL_ICD
                         || which == SRT_TYPE_EGL_EXTERNAL_PLATFORM
+                        || which == SRT_TYPE_OPENXR_1_RUNTIME
                         || which == SRT_TYPE_VULKAN_ICD) &&
                        library_path != NULL)
                 {
@@ -399,6 +438,11 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
                     driver_info = g_list_prepend (driver_info, srt_egl_external_platform_new (json_path,
                                                                                               library_path,
                                                                                               issues));
+                  else if (which == SRT_TYPE_OPENXR_1_RUNTIME)
+                    driver_info = g_list_prepend (driver_info, srt_openxr_1_runtime_new (json_path,
+                                                                                         name,
+                                                                                         library_path,
+                                                                                         issues));
                   else if (which == SRT_TYPE_VULKAN_ICD)
                     driver_info = g_list_prepend (driver_info, srt_vulkan_icd_new (json_path,
                                                                                    api_version,
@@ -428,6 +472,14 @@ get_driver_loadables_from_json_report (JsonObject *json_obj,
                     driver_info = g_list_prepend (driver_info, srt_egl_external_platform_new_error (json_path,
                                                                                                     issues,
                                                                                                     error));
+                  else if (which == SRT_TYPE_OPENXR_1_RUNTIME)
+                    driver_info = g_list_prepend (driver_info, srt_openxr_1_runtime_new_error (json_path,
+                                                                                               issues,
+                                                                                               error));
+                  else if (which == SRT_TYPE_OPENXR_1_LAYER)
+                    driver_info = g_list_prepend (driver_info, srt_openxr_1_layer_new_error (json_path,
+                                                                                             issues,
+                                                                                             error));
                   else if (which == SRT_TYPE_VULKAN_ICD)
                     driver_info = g_list_prepend (driver_info, srt_vulkan_icd_new_error (json_path,
                                                                                          issues,
@@ -504,3 +556,45 @@ _srt_get_vulkan_from_json_report (JsonObject *json_obj)
 {
   return get_driver_loadables_from_json_report (json_obj, SRT_TYPE_VULKAN_ICD, FALSE);
 }
+
+/*
+ * _srt_get_explicit_openxr_1_layers_from_json_report:
+ * @json_obj: (not nullable): A JSON Object used to search for
+ *  "explicit_layers" property in "openxr_1"
+ *
+ * Returns: A list of explicit #Srtopenxr_1Layer that have been found, or %NULL
+ *  if none has been found.
+ */
+GList *
+_srt_get_explicit_openxr_1_layers_from_json_report (JsonObject *json_obj)
+{
+  return get_driver_loadables_from_json_report (json_obj, SRT_TYPE_OPENXR_1_LAYER, TRUE);
+}
+
+/*
+ * _srt_get_implicit_openxr_1_layers_from_json_report:
+ * @json_obj: (not nullable): A JSON Object used to search for
+ *  "implicit_layers" property in "openxr_1"
+ *
+ * Returns: A list of implicit #Srtopenxr_1Layer that have been found, or %NULL
+ *  if none has been found.
+ */
+GList *
+_srt_get_implicit_openxr_1_layers_from_json_report (JsonObject *json_obj)
+{
+  return get_driver_loadables_from_json_report (json_obj, SRT_TYPE_OPENXR_1_LAYER, FALSE);
+}
+
+/*
+ * _srt_get_openxr_1_from_json_report:
+ * @json_obj: (not nullable): A JSON Object used to search for "openxr_1" property
+ *
+ * Returns: A list of #Srtopenxr_1Icd that have been found, or %NULL if none
+ *  has been found.
+ */
+GList *
+_srt_get_openxr_1_runtimes_from_json_report (JsonObject *json_obj)
+{
+  return get_driver_loadables_from_json_report (json_obj, SRT_TYPE_OPENXR_1_RUNTIME, FALSE);
+}
+

@@ -153,6 +153,13 @@ GList *srt_system_info_list_explicit_vulkan_layers (SrtSystemInfo *self);
 _SRT_PUBLIC
 GList *srt_system_info_list_implicit_vulkan_layers (SrtSystemInfo *self);
 _SRT_PUBLIC
+GList *srt_system_info_list_openxr_1_runtimes (SrtSystemInfo *self,
+                                               const char * const *multiarch_tuples);
+_SRT_PUBLIC
+GList *srt_system_info_list_explicit_openxr_1_layers (SrtSystemInfo *self);
+_SRT_PUBLIC
+GList *srt_system_info_list_implicit_openxr_1_layers (SrtSystemInfo *self);
+_SRT_PUBLIC
 GList *srt_system_info_list_dri_drivers (SrtSystemInfo *self,
                                          const char *multiarch_tuple,
                                          SrtDriverFlags flags);

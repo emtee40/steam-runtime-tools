@@ -153,10 +153,19 @@ struct _SrtSystemInfo
   } icds;
   struct
   {
+    GList *list;
+    gboolean have;
+  } openxr_1_runtime;
+  struct
+  {
     GList *vulkan_explicit;
     GList *vulkan_implicit;
+    GList *openxr_1_explicit;
+    GList *openxr_1_implicit;
     gboolean have_vulkan_explicit;
     gboolean have_vulkan_implicit;
+    gboolean have_openxr_1_explicit;
+    gboolean have_openxr_1_implicit;
   } layers;
   struct
   {
@@ -500,12 +509,22 @@ forget_drivers (SrtSystemInfo *self)
   self->egl_ext_platform.have = FALSE;
   g_list_free_full (g_steal_pointer (&self->egl_ext_platform.list), g_object_unref);
 
+  self->openxr_1_runtime.have = FALSE;
+  g_list_free_full (g_steal_pointer (&self->openxr_1_runtime.list), g_object_unref);
+
   self->layers.have_vulkan_explicit = FALSE;
   self->layers.have_vulkan_implicit = FALSE;
   g_list_free_full (self->layers.vulkan_explicit, g_object_unref);
   self->layers.vulkan_explicit = NULL;
   g_list_free_full (self->layers.vulkan_implicit, g_object_unref);
   self->layers.vulkan_implicit = NULL;
+
+  self->layers.have_openxr_1_explicit = FALSE;
+  self->layers.have_openxr_1_implicit = FALSE;
+  g_list_free_full (self->layers.openxr_1_explicit, g_object_unref);
+  self->layers.openxr_1_explicit = NULL;
+  g_list_free_full (self->layers.openxr_1_implicit, g_object_unref);
+  self->layers.openxr_1_implicit = NULL;
 }
 
 /*
@@ -1028,6 +1047,14 @@ srt_system_info_new_from_json (const char *path,
   info->layers.vulkan_explicit = _srt_get_explicit_vulkan_layers_from_json_report (json_obj);
   info->layers.have_vulkan_implicit = TRUE;
   info->layers.vulkan_implicit = _srt_get_implicit_vulkan_layers_from_json_report (json_obj);
+
+  info->openxr_1_runtime.have = TRUE;
+  info->openxr_1_runtime.list = _srt_get_openxr_1_runtimes_from_json_report (json_obj);
+
+  info->layers.have_openxr_1_explicit = TRUE;
+  info->layers.openxr_1_explicit = _srt_get_explicit_openxr_1_layers_from_json_report (json_obj);
+  info->layers.have_openxr_1_implicit = TRUE;
+  info->layers.openxr_1_implicit = _srt_get_implicit_openxr_1_layers_from_json_report (json_obj);
 
   info->desktop_entry.have_data = TRUE;
   info->desktop_entry.values = _srt_get_steam_desktop_entries_from_json_report (json_obj);
@@ -3542,6 +3569,178 @@ srt_system_info_list_implicit_vulkan_layers (SrtSystemInfo *self)
     }
 
   for (iter = self->layers.vulkan_implicit; iter != NULL; iter = iter->next)
+    ret = g_list_prepend (ret, g_object_ref (iter->data));
+
+  return g_list_reverse (ret);
+}
+
+/**
+ * srt_system_info_list_openxr_1_icds:
+ * @self: The #SrtSystemInfo object
+ * @multiarch_tuples: (nullable) (array zero-terminated=1) (element-type utf8):
+ *  Force the usage of the provided multiarch tuples like %SRT_ABI_I386,
+ *  representing ABIs. If %NULL, the multiarch list stored in @self will
+ *  be used instead.
+ *
+ * List the available openxr_1 ICDs, using the same search paths as the
+ * reference openxr_1-loader.
+ *
+ * This function is not architecture-specific and may return a mixture
+ * of ICDs for more than one architecture or ABI, because the way the
+ * reference openxr_1-loader works is to read a single search path for
+ * metadata describing ICDs, then filter out the ones that are for the
+ * wrong architecture at load time.
+ *
+ * Some of the entries in the result might describe a bare SONAME in the
+ * standard library search path, which might exist for any or all
+ * architectures simultaneously (for example, this approach is used for
+ * the NVIDIA binary driver on Debian systems). Other entries might
+ * describe the relative or absolute path to a specific library, which
+ * will only be usable for the architecture for which it was compiled
+ * (for example, this approach is used in Mesa).
+ *
+ * Duplicated openxr_1 ICDs are searched by their absolute path, obtained
+ * using "inspect-library" in @multiarch_tuples, or
+ * `srt_system_info_dup_multiarch_tuples()` if %NULL.
+ * Also, if running in a Flatpak environment, the multiarch tuples are used
+ * to march the search paths used by the freedesktop.org runtime's patched
+ * openxr_1-loader.
+ *
+ * Returns: (transfer full) (element-type Srtopenxr_1Icd): A list of
+ *  opaque #Srtopenxr_1Icd objects. Free with
+ *  `g_list_free_full(icds, srt_openxr_1_icd_unref)`.
+ */
+GList *
+srt_system_info_list_openxr_1_runtimes (SrtSystemInfo *self,
+                                        const char * const *multiarch_tuples)
+{
+  GList *ret = NULL;
+  const GList *iter;
+
+  g_return_val_if_fail (SRT_IS_SYSTEM_INFO (self), NULL);
+
+  if (!self->openxr_1_runtime.have && self->from_report == NULL && self->sysroot != NULL)
+    {
+      g_assert (self->openxr_1_runtime.list == NULL);
+      g_auto(GStrv) stored_multiarch_tuples = NULL;
+
+      if (multiarch_tuples == NULL)
+        stored_multiarch_tuples = srt_system_info_dup_multiarch_tuples (self);
+
+      self->openxr_1_runtime.list = _srt_load_openxr_1_runtimes (self->sysroot,
+                                                                 self->runner,
+                                                                 multiarch_tuples == NULL ?
+                                                                   (const char * const *) stored_multiarch_tuples :
+                                                                   multiarch_tuples,
+                                                                 self->check_flags);
+      self->openxr_1_runtime.have = TRUE;
+    }
+
+  for (iter = self->openxr_1_runtime.list; iter != NULL; iter = iter->next)
+    ret = g_list_prepend (ret, g_object_ref (iter->data));
+
+  return g_list_reverse (ret);
+}
+
+/**
+ * srt_system_info_list_explicit_openxr_1_layers:
+ * @self: The #SrtSystemInfo object
+ *
+ * List the available explicit openxr_1 layers, using the same search paths as
+ * the reference openxr_1-loader.
+ *
+ * This function is not architecture-specific and may return a mixture
+ * of layers for more than one architecture or ABI, because the way the
+ * reference openxr_1-loader works is to read a single search path for
+ * metadata describing layers, then filter out the ones that are for the
+ * wrong architecture at load time.
+ *
+ * Some of the entries in the result might describe a bare SONAME in the
+ * standard library search path, which might exist for any or all
+ * architectures simultaneously. Other entries might describe the relative
+ * or absolute path to a specific library, which will only be usable for
+ * the architecture for which it was compiled.
+ *
+ * Duplicated openxr_1 layers are searched by their absolute path, obtained
+ * using "inspect-library" in the multiarch tuples set using
+ * "srt_system_info_set_multiarch_tuples()".
+ *
+ * Returns: (transfer full) (element-type Srtopenxr_1Layer): A list of
+ *  opaque #Srtopenxr_1Layer objects. Free with
+ *  `g_list_free_full(layers, g_object_unref)`.
+ */
+GList *
+srt_system_info_list_explicit_openxr_1_layers (SrtSystemInfo *self)
+{
+  GList *ret = NULL;
+  const GList *iter;
+
+  g_return_val_if_fail (SRT_IS_SYSTEM_INFO (self), NULL);
+
+  if (!self->layers.have_openxr_1_explicit && self->from_report == NULL && self->sysroot != NULL)
+    {
+      g_auto(GStrv) multiarch_tuples = srt_system_info_dup_multiarch_tuples (self);
+      g_assert (self->layers.openxr_1_explicit == NULL);
+      self->layers.openxr_1_explicit = _srt_load_openxr_1_layers (self->sysroot,
+                                                                  self->runner,
+                                                                  TRUE,
+                                                                  self->check_flags);
+      self->layers.have_openxr_1_explicit = TRUE;
+    }
+
+  for (iter = self->layers.openxr_1_explicit; iter != NULL; iter = iter->next)
+    ret = g_list_prepend (ret, g_object_ref (iter->data));
+
+  return g_list_reverse (ret);
+}
+
+/**
+ * srt_system_info_list_implicit_openxr_1_layers:
+ * @self: The #SrtSystemInfo object
+ *
+ * List the available implicit openxr_1 layers, using the same search paths as
+ * the reference openxr_1-loader.
+ *
+ * This function is not architecture-specific and may return a mixture
+ * of layers for more than one architecture or ABI, because the way the
+ * reference openxr_1-loader works is to read a single search path for
+ * metadata describing layers, then filter out the ones that are for the
+ * wrong architecture at load time.
+ *
+ * Some of the entries in the result might describe a bare SONAME in the
+ * standard library search path, which might exist for any or all
+ * architectures simultaneously. Other entries might describe the relative
+ * or absolute path to a specific library, which will only be usable for
+ * the architecture for which it was compiled.
+ *
+ * Duplicated openxr_1 layers are searched by their absolute path, obtained
+ * using "inspect-library" in the multiarch tuples set using
+ * "srt_system_info_set_multiarch_tuples()".
+ *
+ * Returns: (transfer full) (element-type Srtopenxr_1Layer): A list of
+ *  opaque #Srtopenxr_1Layer objects. Free with
+ *  `g_list_free_full(layers, g_object_unref)`.
+ */
+GList *
+srt_system_info_list_implicit_openxr_1_layers (SrtSystemInfo *self)
+{
+  GList *ret = NULL;
+  const GList *iter;
+
+  g_return_val_if_fail (SRT_IS_SYSTEM_INFO (self), NULL);
+
+  if (!self->layers.have_openxr_1_implicit && self->from_report == NULL && self->sysroot != NULL)
+    {
+      g_auto(GStrv) multiarch_tuples = srt_system_info_dup_multiarch_tuples (self);
+      g_assert (self->layers.openxr_1_implicit == NULL);
+      self->layers.openxr_1_implicit = _srt_load_openxr_1_layers (self->sysroot,
+                                                                  self->runner,
+                                                                  FALSE,
+                                                                  self->check_flags);
+      self->layers.have_openxr_1_implicit = TRUE;
+    }
+
+  for (iter = self->layers.openxr_1_implicit; iter != NULL; iter = iter->next)
     ret = g_list_prepend (ret, g_object_ref (iter->data));
 
   return g_list_reverse (ret);
