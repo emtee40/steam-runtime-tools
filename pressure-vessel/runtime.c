@@ -1376,6 +1376,18 @@ cache_indep_graphics_stack (SrtSystemInfo *system_info,
       exp_layers = srt_system_info_list_explicit_vulkan_layers (system_info);
       imp_layers = srt_system_info_list_implicit_vulkan_layers (system_info);
     }
+
+  if (TRUE)
+    {
+      G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) part_timer =
+        _srt_profiling_start ("Enumerating OpenXR 1 runtimes in thread");
+      G_GNUC_UNUSED g_autoptr(SrtObjectList) drivers = NULL;
+
+      drivers = srt_system_info_list_openxr_1_runtimes (system_info, multiarch_tuples);
+    }
+
+  if (g_cancellable_is_cancelled (cancellable))
+    return;
 }
 
 /* Called in enumeration thread */
@@ -2458,7 +2470,7 @@ typedef struct
 {
   /* (type SrtEglIcd) or (type SrtVulkanIcd) or (type SrtVdpauDriver)
    * or (type SrtVaApiDriver) or (type SrtVulkanLayer) or
-   * (type SrtDriDriver) */
+   * (type SrtOpenXr1Runtime) or (type SrtDriDriver) */
   gpointer icd;
   /* Some sort of name borrowed from icd */
   const char *debug_name;
@@ -2489,6 +2501,8 @@ icd_details_new (gpointer icd)
     name = srt_vulkan_icd_get_json_path (icd);
   else if (SRT_IS_VULKAN_LAYER (icd))
     name = srt_vulkan_layer_get_json_path (icd);
+  else if (SRT_IS_OPENXR_1_RUNTIME (icd))
+    name = srt_openxr_1_runtime_get_json_path (icd);
   else if (SRT_IS_VDPAU_DRIVER (icd))
     name = srt_vdpau_driver_get_library_path (icd);
   else if (SRT_IS_VA_API_DRIVER (icd))
@@ -4862,6 +4876,7 @@ setup_json_manifest (PvRuntime *self,
   SrtVulkanIcd *icd = NULL;
   SrtEglIcd *egl = NULL;
   SrtEglExternalPlatform *ext_platform = NULL;
+  SrtOpenXr1Runtime *xr_rt = NULL;
   gboolean loaded = FALSE;
   gboolean need_provider_json = FALSE;
   g_autofree gchar *json_basename = NULL;
@@ -4898,6 +4913,10 @@ setup_json_manifest (PvRuntime *self,
   else if (SRT_IS_EGL_EXTERNAL_PLATFORM (details->icd))
     {
       ext_platform = SRT_EGL_EXTERNAL_PLATFORM (details->icd);
+    }
+  else if (SRT_IS_OPENXR_1_RUNTIME (details->icd))
+    {
+      xr_rt = SRT_OPENXR_1_RUNTIME (details->icd);
     }
   else
     {
@@ -4976,6 +4995,36 @@ setup_json_manifest (PvRuntime *self,
               continue;
             }
         }
+      else if (xr_rt != NULL)
+        {
+          const char *xr_arch = srt_openxr_1_runtime_get_inferred_arch (xr_rt);
+
+          if (xr_arch != NULL && !g_str_equal (arch->openxr_1_architecture, xr_arch))
+            {
+              g_debug ("Skipping %s because inferred architecture is %s != %s",
+                       tuple, xr_arch, arch->openxr_1_architecture);
+              continue;
+            }
+
+          /* OpenXR only supports one active runtime per architecture,
+           * but because the names are fixed as 'active.json' or
+           * 'active.<arch>.json', we can just dedup based on the basenames.
+           * If this file has no architecture in it, and thus only the first
+           * iteration of the loop runs...then that's fine too, because the
+           * subdir is actually the same for all of them anyway.
+           *
+           * (Technically the filename may be something else if it were
+           * overridden via environment variable, but then there's only one
+           * entry, so this won't matter anyway.) */
+          if (g_hash_table_contains (json_set, json_basename))
+            {
+              g_debug ("Skipping %s because a matching file for '%s' is already present",
+                       tuple, json_basename);
+              continue;
+            }
+
+          g_hash_table_add (json_set, g_strdup (json_basename));
+        }
 
       if (details->kinds[i] == ICD_KIND_ABSOLUTE)
         {
@@ -5052,6 +5101,16 @@ setup_json_manifest (PvRuntime *self,
               if (!srt_egl_external_platform_write_to_file (replacement, write_to_file, error))
                 return FALSE;
             }
+          else if (xr_rt != NULL)
+            {
+              g_autoptr(SrtOpenXr1Runtime) replacement = NULL;
+
+              replacement = srt_openxr_1_runtime_new_replace_library_path (xr_rt,
+                                                                           details->paths_in_container[i]);
+
+              if (!srt_openxr_1_runtime_write_to_file (replacement, write_to_file, error))
+                return FALSE;
+            }
           else
             {
               g_autoptr(SrtVulkanIcd) replacement = NULL;
@@ -5084,6 +5143,8 @@ setup_json_manifest (PvRuntime *self,
       if (SRT_IS_VULKAN_LAYER (details->icd))
         relative_to_overrides = g_strdup_printf ("%s/%.*" G_GSIZE_FORMAT ".json",
                                                  sub_dir, digits, seq);
+      else if (SRT_IS_OPENXR_1_RUNTIME (details->icd))
+        relative_to_overrides = g_build_filename (sub_dir, json_basename, NULL);
       else
         relative_to_overrides = pv_generate_unique_filepath (sub_dir, digits, seq,
                                                              json_basename,
@@ -6929,6 +6990,51 @@ collect_vulkan_icds (PvRuntime *self,
 }
 
 /*
+ * @xr_icd_details: (element-type IcdDetails):
+ * @patterns: (element-type filename):
+ */
+static gboolean
+collect_openxr_1_runtimes (PvRuntime *self,
+                           RuntimeArchitecture *arch,
+                           GPtrArray *xr_icd_details,
+                           GPtrArray *patterns,
+                           GError **error)
+{
+  G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer =
+    _srt_profiling_start ("Collecting OpenXR 1 runtimes");
+  gsize j;
+  /* As with Vulkan layers, the order of the manifests matters
+   * but the order of the actual libraries does not. */
+  gboolean use_numbered_subdirs = FALSE;
+  const gsize multiarch_index = arch->multiarch_index;
+
+  g_debug ("Collecting %s OpenXR 1 runtimes from provider...",
+           arch->details->tuple);
+
+  for (j = 0; j < xr_icd_details->len; j++)
+    {
+      IcdDetails *details = g_ptr_array_index (xr_icd_details, j);
+      SrtOpenXr1Runtime *rt = SRT_OPENXR_1_RUNTIME (details->icd);
+
+      g_assert (details->resolved_libraries[multiarch_index] == NULL);
+
+      if (!srt_openxr_1_runtime_check_error (rt, NULL))
+        continue;
+
+      details->resolved_libraries[multiarch_index] = srt_openxr_1_runtime_resolve_library_path (rt);
+      g_assert (details->resolved_libraries[multiarch_index] != NULL);
+    }
+
+  if (!bind_icds (self, arch, "openxr",
+                  (IcdDetails **) xr_icd_details->pdata,
+                  xr_icd_details->len,
+                  &use_numbered_subdirs, patterns, NULL, error))
+    return FALSE;
+
+  return TRUE;
+}
+
+/*
  * @patterns: (element-type filename):
  */
 static gboolean
@@ -7384,6 +7490,52 @@ pv_enumerate_vulkan_layer_details (SrtSystemInfo *system_info,
   pv_append_vulkan_layers_details (vulkan_imp_layers, "implicit", *vulkan_imp_layer_details);
 }
 
+/*
+ * Returns: (element-type IcdDetails):
+ */
+static GPtrArray *
+pv_enumerate_openxr_1_runtimes (SrtSystemInfo *system_info,
+                                const char * const *multiarch_tuples,
+                                const gchar *which_system)
+{
+  G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer = NULL;
+  g_autoptr(SrtObjectList) runtimes = NULL;
+  g_autoptr(GPtrArray) runtime_details = NULL;
+  gsize i;
+  const GList *rt_iter;
+
+  timer = _srt_profiling_start ("Enumerating OpenXR 1 runtimes on %s system", which_system);
+  g_debug ("Enumerating OpenXR 1 runtimes on %s system...", which_system);
+  runtimes = srt_system_info_list_openxr_1_runtimes (system_info,
+                                                     multiarch_tuples);
+  runtime_details = g_ptr_array_new_full (g_list_length (runtimes),
+                                          (GDestroyNotify) G_CALLBACK (icd_details_free));
+
+  for (rt_iter = runtimes, i = 0;
+       rt_iter != NULL;
+       rt_iter = rt_iter->next, i++)
+    {
+      SrtOpenXr1Runtime *rt = rt_iter->data;
+      const gchar *path = srt_openxr_1_runtime_get_json_path (rt);
+      GError *local_error = NULL;
+
+      if (!srt_openxr_1_runtime_check_error (rt, &local_error))
+        {
+          g_warning ("Failed to load OpenXR 1 runtime #%" G_GSIZE_FORMAT " from %s: %s",
+                     i, path, local_error->message);
+          g_clear_error (&local_error);
+          continue;
+        }
+
+      g_info ("OpenXR 1 runtime #%" G_GSIZE_FORMAT " at %s: %s",
+              i, path, srt_openxr_1_runtime_get_library_path (rt));
+
+      g_ptr_array_add (runtime_details, icd_details_new (rt));
+    }
+
+  return g_steal_pointer (&runtime_details);
+}
+
 typedef struct
 {
   GPtrArray *egl_icd_details;   /* (element-type IcdDetails) */
@@ -7391,6 +7543,7 @@ typedef struct
   GPtrArray *vulkan_icd_details;   /* (element-type IcdDetails) */
   GPtrArray *vulkan_exp_layer_details;   /* (element-type IcdDetails) */
   GPtrArray *vulkan_imp_layer_details;   /* (element-type IcdDetails) */
+  GPtrArray *openxr_1_runtime_details;   /* (element-type IcdDetails) */
 } IcdStack;
 
 static IcdStack *
@@ -7407,6 +7560,7 @@ icd_stack_free (IcdStack *self)
   g_clear_pointer (&self->vulkan_icd_details, g_ptr_array_unref);
   g_clear_pointer (&self->vulkan_exp_layer_details, g_ptr_array_unref);
   g_clear_pointer (&self->vulkan_imp_layer_details, g_ptr_array_unref);
+  g_clear_pointer (&self->openxr_1_runtime_details, g_ptr_array_unref);
   g_slice_free (IcdStack, self);
 }
 
@@ -7456,6 +7610,7 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
    * only to check if we binded at least a single layer */
   g_autoptr(GString) vulkan_exp_layer_path = g_string_new ("");
   g_autoptr(GString) vulkan_imp_layer_path = g_string_new ("");
+  g_autoptr(GString) openxr_1_runtime_path = g_string_new ("");
   g_autoptr(GString) va_api_path = g_string_new ("");
   gboolean any_architecture_works = FALSE;
   g_autoptr(SrtSystemInfo) system_info = NULL;
@@ -7536,6 +7691,10 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
                                              &host_stack->vulkan_imp_layer_details);
         }
     }
+
+  provider_stack->openxr_1_runtime_details = pv_enumerate_openxr_1_runtimes (system_info,
+                                                                             pv_multiarch_tuples,
+                                                                             provider);
 
   /* We set this FALSE later if we decide not to use the provider libc
    * for some architecture. */
@@ -7638,6 +7797,10 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
                                           patterns, arch, "vulkan_imp_layer", error))
                 return FALSE;
             }
+
+          if (!collect_openxr_1_runtimes (self, arch, provider_stack->openxr_1_runtime_details,
+                                          patterns, error))
+            return FALSE;
 
           if (self->flags & PV_RUNTIME_FLAGS_SINGLE_THREAD)
             arch_system_info = system_info;
@@ -7923,6 +8086,24 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
         }
     }
 
+  g_debug ("Setting up OpenXR runtime JSON...");
+  if (!setup_each_json_manifest (self, bwrap, "/etc/xdg/" _SRT_GRAPHICS_OPENXR_1_RUNTIME_SUFFIX,
+                                 provider_stack->openxr_1_runtime_details,
+                                 openxr_1_runtime_path, error))
+    return FALSE;
+
+  if (host_stack->openxr_1_runtime_details != NULL)
+    {
+      for (i = 0; i < host_stack->openxr_1_runtime_details->len; i++)
+        {
+          IcdDetails *details = g_ptr_array_index (host_stack->openxr_1_runtime_details, i);
+          SrtOpenXr1Runtime *rt = SRT_OPENXR_1_RUNTIME (details->icd);
+          // TODO: this should probably avoid adding duplicate filenames like
+          // setup_json_manifest does?
+          pv_search_path_append (openxr_1_runtime_path, srt_openxr_1_runtime_get_json_path (rt));
+        }
+    }
+
   if (dri_path->len != 0)
     {
       _srt_env_overlay_set (container_env, "LIBGL_DRIVERS_PATH", dri_path->str);
@@ -8005,6 +8186,31 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
                                 prepended_data_dirs);
         }
       _srt_env_overlay_set (container_env, "VK_LAYER_PATH", NULL);
+    }
+
+  if (openxr_1_runtime_path->len != 0)
+    {
+      const gchar *xdg_config_dirs;
+      g_autofree gchar *prepended_config_dirs = NULL;
+      g_autofree gchar *override_etc_xdg = NULL;
+
+      xdg_config_dirs = g_environ_getenv (self->original_environ, "XDG_CONFIG_DIRS");
+      override_etc_xdg = g_build_filename (self->overrides_in_container, "etc/xdg", NULL);
+
+      /* We are relying here on setup_json_manifest() having generated
+       * all the layers' JSON manifests in the same directory. */
+      check_path_entries_all_in_dir (vulkan_exp_layer_path->str,
+                                     override_etc_xdg, _SRT_GRAPHICS_OPENXR_1_RUNTIME_SUFFIX);
+
+      /* Reference:
+       * https://specifications.freedesktop.org/basedir-spec/basedir-spec-latest.html */
+      if (xdg_config_dirs == NULL)
+        xdg_config_dirs = "/etc/xdg";
+
+      prepended_config_dirs = g_strdup_printf ("%s:%s", override_etc_xdg, xdg_config_dirs);
+
+      _srt_env_overlay_set (container_env, "XDG_CONFIG_DIRS",
+                            prepended_config_dirs);
     }
 
   /* We binded the VDPAU drivers in "%{libdir}/vdpau".
