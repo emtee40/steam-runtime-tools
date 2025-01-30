@@ -71,6 +71,9 @@ typedef struct
 
   /* Directory used in Steam for gameoverlayrenderer.so. */
   const char *gameoverlayrenderer_dir;
+
+  /* Size of void *, in bytes */
+  unsigned sizeof_pointer;
 } PvMultiarchDetails;
 
 extern const PvMultiarchDetails pv_multiarch_details[PV_N_SUPPORTED_ARCHITECTURES];
