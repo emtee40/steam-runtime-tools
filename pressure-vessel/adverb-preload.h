@@ -33,6 +33,11 @@ extern const PvPreloadVariable pv_preload_variables[2];
 typedef struct
 {
   char *name;
+  /* Common suffix to be prepended to each non-%NULL item in @per_abi_prefixes */
+  char *common_suffix;
+  /* Where to find each architecture's version of @name, or %NULL if not found */
+  gchar *per_abi_prefixes[PV_N_SUPPORTED_ARCHITECTURES];
+  /* Really a PvPreloadVariableIndex */
   gsize index_in_preload_variables;
   /* An index in pv_multiarch_details, or PV_UNSPECIFIED_ABI if unspecified */
   gsize abi_index;
@@ -50,7 +55,12 @@ pv_adverb_preload_module_clear (gpointer p)
 {
   PvAdverbPreloadModule *self = p;
   PvAdverbPreloadModule blank = PV_ADVERB_PRELOAD_MODULE_INIT;
+  gsize i;
 
+  for (i = 0; i < G_N_ELEMENTS (self->per_abi_prefixes); i++)
+    g_free (self->per_abi_prefixes[i]);
+
+  g_free (self->common_suffix);
   g_free (self->name);
   *self = blank;
 }

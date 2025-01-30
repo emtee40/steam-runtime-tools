@@ -241,6 +241,18 @@ test_biarch (Fixture *f,
       .index_in_preload_variables = PV_PRELOAD_VARIABLE_INDEX_LD_PRELOAD,
       .abi_index = 1,
     },
+#if defined(__x86_64__) || defined(__i386__)
+    {
+      .name = (char *) "/usr/$LIB/mangohud/libMangoHud_shim.so",
+      .common_suffix = (char *) "mangohud/libMangoHud_shim.so",
+      .per_abi_prefixes = {
+        (char *) "/usr/lib64",
+        (char *) "/usr/lib32",
+      },
+      .index_in_preload_variables = PV_PRELOAD_VARIABLE_INDEX_LD_PRELOAD,
+      .abi_index = PV_UNSPECIFIED_ABI,
+    },
+#endif
   };
   g_autoptr(GError) local_error = NULL;
   g_autoptr(GString) expected = g_string_new ("");
@@ -280,6 +292,19 @@ test_biarch (Fixture *f,
       g_string_append (expected, "/opt/lib1/libpreload.so");
     }
 
+#if defined(__x86_64__) || defined(__i386__)
+  if (f->lib_temp_dirs != NULL)
+    {
+      g_string_append_printf (expected, ":%s/libMangoHud_shim.so",
+                              f->lib_temp_dirs->libdl_token_path);
+    }
+  else
+    {
+      g_string_append (expected, ":/usr/lib64/mangohud/libMangoHud_shim.so");
+      g_string_append (expected, ":/usr/lib32/mangohud/libMangoHud_shim.so");
+    }
+#endif
+
   g_assert_cmpstr (f->bwrap->envp[i], ==, expected->str);
   i++;
 
@@ -304,6 +329,32 @@ test_biarch (Fixture *f,
       g_string_append_printf (expected, "/opt/lib%zu/libpreload.so", i);
       g_assert_cmpstr (target, ==, expected->str);
     }
+
+#if defined(__x86_64__) || defined(__i386__)
+  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+    {
+      g_autofree gchar *target = NULL;
+
+      if (f->lib_temp_dirs == NULL)
+        continue;
+
+      g_string_assign (path, f->lib_temp_dirs->abi_paths[i]);
+      g_string_append_c (path, G_DIR_SEPARATOR);
+      g_string_append (path, "libMangoHud_shim.so");
+
+      g_test_message ("readlink %s", path->str);
+      target = flatpak_readlink (path->str, &local_error);
+      g_assert_no_error (local_error);
+      g_test_message ("%s -> %s", path->str, target);
+
+      g_string_assign (expected, "");
+      g_string_append_printf (expected,
+                              "/usr/lib%u/mangohud/libMangoHud_shim.so",
+                              pv_multiarch_details[i].sizeof_pointer * CHAR_BIT);
+      g_assert_cmpstr (target, ==, expected->str);
+    }
+#endif
+
 #else
   /* In practice this is reached on non-x86 */
   g_test_skip ("Biarch libraries not supported on this architecture");
@@ -349,6 +400,37 @@ test_cli (Fixture *f,
       .expected = {
         .name = (char *) "/lib32/libpreload.so",
         .abi_index = 1,
+      },
+    },
+    {
+      .option =
+        "/usr/$LIB/libpreload.so"
+        ":prefix-" SRT_ABI_X86_64 "=/usr/lib64"
+        ":prefix-" SRT_ABI_I386 "=/usr/lib32"
+        ":suffix=libpreload.so",
+      .expected = {
+        .name = (char *) "/usr/$LIB/libpreload.so",
+        .abi_index = PV_UNSPECIFIED_ABI,
+        .per_abi_prefixes = {
+          (char *) "/usr/lib64",
+          (char *) "/usr/lib32",
+        },
+        .common_suffix = (char *) "libpreload.so",
+      },
+    },
+    {
+      .option =
+        "/usr/$LIB/libi386.so"
+        ":prefix-" SRT_ABI_I386 "=/usr/lib"
+        ":suffix=libi386.so",
+      .expected = {
+        .name = (char *) "/usr/$LIB/libi386.so",
+        .abi_index = PV_UNSPECIFIED_ABI,
+        .per_abi_prefixes = {
+          NULL,
+          (char *) "/usr/lib",
+        },
+        .common_suffix = (char *) "libi386.so",
       },
     },
 #endif
@@ -423,12 +505,18 @@ test_cli (Fixture *f,
           g_autofree gchar *serialized = NULL;
           g_auto(PvAdverbPreloadModule) reparsed = PV_ADVERB_PRELOAD_MODULE_INIT;
           gchar *equals;
+          gsize j;
 
           g_assert_no_error (local_error);
           g_assert_true (ret);
           g_assert_cmpstr (actual.name, ==, test->expected.name);
+          g_assert_cmpstr (actual.common_suffix, ==, test->expected.common_suffix);
           g_assert_cmpuint (actual.abi_index, ==, test->expected.abi_index);
           g_assert_cmpuint (actual.index_in_preload_variables, ==, which);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (actual.per_abi_prefixes[j],
+                             ==, test->expected.per_abi_prefixes[j]);
 
           /* Check that it round-trips */
           serialized = pv_adverb_preload_module_to_adverb_cli (&actual);
@@ -445,8 +533,13 @@ test_cli (Fixture *f,
           g_assert_no_error (local_error);
           g_assert_true (ret);
           g_assert_cmpstr (reparsed.name, ==, test->expected.name);
+          g_assert_cmpstr (reparsed.common_suffix, ==, test->expected.common_suffix);
           g_assert_cmpuint (reparsed.abi_index, ==, test->expected.abi_index);
           g_assert_cmpuint (reparsed.index_in_preload_variables, ==, which);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (reparsed.per_abi_prefixes[j],
+                             ==, test->expected.per_abi_prefixes[j]);
         }
     }
 }

@@ -51,13 +51,13 @@ append_to_search_path (const gchar *item, GString *search_path)
 
 static void
 do_one_preload_module (const PvAdverbPreloadModule *module,
+                       const char *preload,
+                       gsize abi_index,
                        GPtrArray *search_path,
                        PvPerArchDirs *lib_temp_dirs)
 {
-  const char *preload = module->name;
   const PvPreloadVariable *which;
   const char *base;
-  gsize abi_index = module->abi_index;
 
   g_assert (preload != NULL);
 
@@ -154,6 +154,33 @@ do_one_preload_module (const PvAdverbPreloadModule *module,
     }
 }
 
+/*
+ * For each architecture with a per-ABI prefix in @module,
+ * re-combine the per-ABI prefix with the common suffix and handle it
+ * as a separate entry in LD_PRELOAD.
+ */
+static void
+break_up_preload_modules (const PvAdverbPreloadModule *module,
+                          GPtrArray *search_path,
+                          PvPerArchDirs *lib_temp_dirs)
+{
+  gsize j;
+
+  g_return_if_fail (module->common_suffix != NULL);
+
+  for (j = 0; j < G_N_ELEMENTS (module->per_abi_prefixes); j++)
+    {
+      if (module->per_abi_prefixes[j] != NULL)
+        {
+          g_autofree gchar *path = g_build_filename (module->per_abi_prefixes[j],
+                                                     module->common_suffix,
+                                                     NULL);
+
+          do_one_preload_module (module, path, j, search_path, lib_temp_dirs);
+        }
+    }
+}
+
 gboolean
 pv_adverb_set_up_preload_modules (FlatpakBwrap *wrapped_command,
                                   PvPerArchDirs *lib_temp_dirs,
@@ -177,7 +204,24 @@ pv_adverb_set_up_preload_modules (FlatpakBwrap *wrapped_command,
             = g_ptr_array_new_full (n_preload_modules, g_free);
         }
 
-      do_one_preload_module (module, search_path, lib_temp_dirs);
+      if (module->common_suffix != NULL)
+        {
+          /*
+           * TODO: Instead of breaking up the batch and handling them
+           * individually, if we have a common suffix of foo/libpreload.so
+           * and architecture-specific prefixes /usr/lib32 and /usr/lib64,
+           * we should create for example:
+           * /tmp/libs-123456/i686/1 -> /usr/lib32
+           * /tmp/libs-123456/xeon_phi/1 -> /usr/lib64
+           * and then set LD_PRELOAD=/tmp/libs-123456/$PLATFORM/1/foo/libpreload.so
+           */
+          break_up_preload_modules (module, search_path, lib_temp_dirs);
+        }
+      else
+        {
+          do_one_preload_module (module, module->name, module->abi_index,
+                                 search_path, lib_temp_dirs);
+        }
     }
 
   /* Serialize search_paths[PRELOAD_VARIABLE_INDEX_LD_AUDIT] into
@@ -222,12 +266,17 @@ pv_adverb_preload_module_parse_adverb_cli (PvAdverbPreloadModule *self,
                                            GError **error)
 {
   g_auto(GStrv) parts = NULL;
+  const char *prefixes[PV_N_SUPPORTED_ARCHITECTURES] = { NULL };
   const char *architecture = NULL;
   gsize abi_index = PV_UNSPECIFIED_ABI;
+  const char *suffix = NULL;
   gsize abi;
 
   g_return_val_if_fail (self->name == NULL, FALSE);
   g_return_val_if_fail (self->abi_index == PV_UNSPECIFIED_ABI, FALSE);
+  g_return_val_if_fail (self->common_suffix == NULL, FALSE);
+  /* Assume that if the first one is null then they all are */
+  g_return_val_if_fail (self->per_abi_prefixes[0] == NULL, FALSE);
 
   parts = g_strsplit (value, ":", 0);
 
@@ -260,13 +309,37 @@ pv_adverb_preload_module_parse_adverb_cli (PvAdverbPreloadModule *self,
 
               continue;
             }
-          else
+
+          if (g_str_has_prefix (parts[i], "suffix="))
             {
-              g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
-                           "Unexpected option in %s=\"%s\": %s",
-                           option, value, parts[i]);
-              return FALSE;
+              suffix = parts[i] + sizeof ("suffix=") - 1;
+              continue;
             }
+
+          if (g_str_has_prefix (parts[i], "prefix-"))
+            {
+              architecture = parts[i] + sizeof ("prefix-") - 1;
+
+              for (abi = 0; abi < PV_N_SUPPORTED_ARCHITECTURES; abi++)
+                {
+                  const char *tuple = pv_multiarch_tuples[abi];
+                  const size_t len = strlen (tuple);
+
+                  if (strncmp (architecture, tuple, len) == 0
+                      && architecture[len] == '=')
+                    {
+                      prefixes[abi] = architecture + len + 1;
+                      break;
+                    }
+                }
+
+              continue;
+            }
+
+          g_set_error (error, G_OPTION_ERROR, G_OPTION_ERROR_BAD_VALUE,
+                       "Unexpected option in %s=\"%s\": %s",
+                       option, value, parts[i]);
+          return FALSE;
         }
 
       value = parts[0];
@@ -274,7 +347,12 @@ pv_adverb_preload_module_parse_adverb_cli (PvAdverbPreloadModule *self,
 
   self->index_in_preload_variables = which;
   self->name = g_strdup (value);
+  self->common_suffix = g_strdup (suffix);
   self->abi_index = abi_index;
+
+  for (abi = 0; abi < PV_N_SUPPORTED_ARCHITECTURES; abi++)
+    self->per_abi_prefixes[abi] = g_strdup (prefixes[abi]);
+
   return TRUE;
 }
 
@@ -299,6 +377,25 @@ pv_adverb_preload_module_to_adverb_cli (PvAdverbPreloadModule *self)
     {
       g_string_append (buf, ":abi=");
       g_string_append (buf, pv_multiarch_tuples[self->abi_index]);
+    }
+
+  if (self->common_suffix != NULL)
+    {
+      gsize i;
+
+      for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+        {
+          if (self->per_abi_prefixes[i] != NULL)
+            {
+              g_string_append (buf, ":prefix-");
+              g_string_append (buf, pv_multiarch_tuples[i]);
+              g_string_append_c (buf, '=');
+              g_string_append (buf, self->per_abi_prefixes[i]);
+            }
+        }
+
+      g_string_append (buf, ":suffix=");
+      g_string_append (buf, self->common_suffix);
     }
 
   return g_string_free (g_steal_pointer (&buf), FALSE);
