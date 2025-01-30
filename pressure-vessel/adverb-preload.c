@@ -6,6 +6,8 @@
 #include "config.h"
 #include "adverb-preload.h"
 
+#include "steam-runtime-tools/utils-internal.h"
+
 #include "supported-architectures.h"
 #include "utils.h"
 
@@ -469,4 +471,144 @@ pv_adverb_preload_module_to_adverb_cli (PvAdverbPreloadModule *self)
     }
 
   return g_string_free (g_steal_pointer (&buf), FALSE);
+}
+
+/*
+ * pv_adverb_preload_module_find_common_suffix:
+ * @self: Structure representing a LD_PRELOAD or similar module.
+ *  Its @index_in_preload_variables member must already be set.
+ *  On success, its @name, @per_abi_prefixes and @common_suffix will be
+ *  filled in.
+ * @original_path: A LD_PRELOAD or similar module, possibly containing
+ *  dynamic string tokens
+ * @per_arch_paths: For each architecture, either the architecture's
+ *  expansion of @original_path, or %NULL
+ *
+ * If possible, populate @self with a common suffix and a series of
+ * per-architecture prefixes and return true.
+ * Otherwise return false.
+ */
+gboolean
+pv_adverb_preload_module_find_common_suffix (PvAdverbPreloadModule *self,
+                                             const char *original_path,
+                                             gchar *per_arch_paths[PV_N_SUPPORTED_ARCHITECTURES])
+{
+  g_autoptr(GString) common_suffix = NULL;
+  GString *prefixes[PV_N_SUPPORTED_ARCHITECTURES] = { NULL };
+  gsize first = PV_UNSPECIFIED_ABI;
+  gsize other = PV_UNSPECIFIED_ABI;
+  gsize abi_index;
+  GString *first_path;
+  gboolean result;
+
+  g_return_val_if_fail (self->name == NULL, FALSE);
+  g_return_val_if_fail (self->common_suffix == NULL, FALSE);
+  /* Assume that if the first one is null then they all are */
+  g_return_val_if_fail (self->per_abi_prefixes[0] == NULL, FALSE);
+  g_return_val_if_fail (self->index_in_preload_variables < G_N_ELEMENTS (pv_preload_variables), FALSE);
+  g_return_val_if_fail (self->abi_index == PV_UNSPECIFIED_ABI, FALSE);
+
+  for (abi_index = 0; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+    {
+      if (per_arch_paths[abi_index] != NULL)
+        {
+          if (first == PV_UNSPECIFIED_ABI)
+            first = abi_index;
+          else
+            other = abi_index;
+        }
+    }
+
+  /* Trivial case: we can only have a common suffix if there are at least
+   * two architectures' implementations to look at. */
+  if (first == PV_UNSPECIFIED_ABI || other == PV_UNSPECIFIED_ABI)
+    return FALSE;
+
+  for (abi_index = 0; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+    {
+      if (per_arch_paths[abi_index] != NULL)
+        prefixes[abi_index] = g_string_new (per_arch_paths[abi_index]);
+    }
+
+  first_path = prefixes[first];
+  common_suffix = g_string_new ("");
+
+  while (TRUE)
+    {
+      gsize tail_pos;
+      const char *tail;
+      gsize tail_len;
+
+      /* Remove any trailing slashes */
+      for (abi_index = first; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+        {
+          if (prefixes[abi_index] != NULL)
+            _srt_string_rstrip (prefixes[abi_index], '/');
+        }
+
+      tail_pos = _srt_string_rindex (first_path, '/');
+
+      if (tail_pos == G_MAXSIZE)
+        break;
+
+      tail = first_path->str + tail_pos;
+      tail_len = first_path->len - tail_pos;
+
+      /* tail points to a path separator followed by a non-empty path element,
+       * for example /foo */
+
+      for (abi_index = first + 1; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+        {
+          if (prefixes[abi_index] != NULL
+              && !_srt_string_ends_with_len (prefixes[abi_index], tail, tail_len))
+            {
+              /* Not every prefix ends with /foo, so we have already
+               * removed all of the common suffix. */
+              tail = NULL;
+              break;
+            }
+        }
+
+      if (tail == NULL)
+        break;
+
+      /* Now every prefix ends with /foo.
+       * Prepend it to the common suffix... */
+      g_string_prepend (common_suffix, tail);
+
+      /* ... and delete it from each prefix. */
+      for (abi_index = first; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+        {
+          if (prefixes[abi_index] != NULL)
+            g_string_truncate (prefixes[abi_index],
+                               prefixes[abi_index]->len - tail_len);
+        }
+    }
+
+  if (common_suffix->len > 0)
+    {
+      self->name = g_strdup (original_path);
+      _srt_string_lstrip (common_suffix, '/');
+      self->common_suffix = _srt_string_steal (&common_suffix);
+
+      for (abi_index = 0; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+        {
+          if (prefixes[abi_index] != NULL)
+            self->per_abi_prefixes[abi_index] = _srt_string_steal (&prefixes[abi_index]);
+        }
+
+      result = TRUE;
+    }
+  else
+    {
+      result = FALSE;
+    }
+
+  for (abi_index = 0; abi_index < PV_N_SUPPORTED_ARCHITECTURES; abi_index++)
+    {
+      if (prefixes[abi_index] != NULL)
+        g_string_free (prefixes[abi_index], TRUE);
+    }
+
+  return result;
 }

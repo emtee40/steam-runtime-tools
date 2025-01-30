@@ -107,6 +107,10 @@ gboolean pv_adverb_preload_module_parse_adverb_cli (PvAdverbPreloadModule *self,
                                                     const char *value,
                                                     GError **error);
 
+gboolean pv_adverb_preload_module_find_common_suffix (PvAdverbPreloadModule *self,
+                                                      const char *original_path,
+                                                      gchar *per_arch_paths[PV_N_SUPPORTED_ARCHITECTURES]);
+
 gboolean pv_adverb_set_up_preload_modules (FlatpakBwrap *wrapped_command,
                                            PvPerArchDirs *lib_temp_dirs,
                                            const PvAdverbPreloadModule *preload_modules,

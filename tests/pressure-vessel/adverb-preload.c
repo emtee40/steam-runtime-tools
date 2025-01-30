@@ -548,6 +548,142 @@ test_cli (Fixture *f,
     }
 }
 
+#if PV_N_SUPPORTED_ARCHITECTURES >= 2
+typedef struct
+{
+  const char *label;
+  const char *inputs[PV_N_SUPPORTED_ARCHITECTURES];
+  const char *common_suffix;
+  const char *prefixes[PV_N_SUPPORTED_ARCHITECTURES];
+} CommonSuffixTest;
+
+static void
+test_common_suffix (Fixture *f,
+                    gconstpointer context)
+{
+  static const CommonSuffixTest tests[] =
+  {
+    {
+      .label = "nothing",
+      .inputs = {
+        NULL,
+        NULL,
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/one",
+      .inputs = {
+        "/one",
+        NULL,
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/two",
+      .inputs = {
+        NULL,
+        "/two",
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/usr/$LIB/libfoo.so",
+      .inputs = {
+        "/usr/lib/libfoo.so",
+        "/usr/lib32/libfoo.so",
+      },
+      .common_suffix = "libfoo.so",
+      .prefixes = {
+        "/usr/lib",
+        "/usr/lib32",
+      },
+    },
+    {
+      .label = "/usr/$LIB/mangohud/libMangoHud_shim.so",
+      .inputs = {
+        "/usr/lib64/mangohud///libMangoHud_shim.so",
+        "/usr/lib/////mangohud/libMangoHud_shim.so",
+      },
+      .common_suffix = "mangohud/libMangoHud_shim.so",
+      .prefixes = {
+        "/usr/lib64",
+        "/usr/lib",
+      },
+    },
+    {
+      .label = "$PLATFORM",
+      .inputs = {
+        "haswell",
+        "i686",
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/foo/$PLATFORM.so",
+      .inputs = {
+        "/foo/haswell.so",
+        "/foo/i686.so",
+      },
+      .common_suffix = NULL,
+    },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (tests); i++)
+    {
+      const CommonSuffixTest *test = &tests[i];
+      g_auto(PvAdverbPreloadModule) module = PV_ADVERB_PRELOAD_MODULE_INIT;
+      gboolean ret;
+      gsize j;
+
+      /* doesn't actually matter, as long as it's valid */
+      module.index_in_preload_variables = (i % 2);
+
+      for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+        g_test_message ("input[%zu]: %s", j, test->inputs[j] ?: "(null)");
+
+      ret = pv_adverb_preload_module_find_common_suffix (&module,
+                                                         test->label,
+                                                         (gchar **) test->inputs);
+
+      if (ret)
+        {
+          g_test_message ("-> common suffix: %s", module.common_suffix ?: "(null)");
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_test_message ("   prefix[%zu]: %s", j, module.per_abi_prefixes[j] ?: "(null)");
+        }
+      else
+        {
+          g_test_message ("-> no common suffix");
+        }
+
+      g_assert_cmpstr (module.common_suffix, ==, test->common_suffix);
+
+      if (test->common_suffix != NULL)
+        {
+          g_assert_true (ret);
+          g_assert_cmpstr (module.name, ==, test->label);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (module.per_abi_prefixes[j], ==, test->prefixes[j]);
+
+          g_assert_cmpuint (module.abi_index, ==, PV_UNSPECIFIED_ABI);
+        }
+      else
+        {
+          g_assert_false (ret);
+          g_assert_cmpstr (module.name, ==, NULL);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (module.per_abi_prefixes[j], ==, NULL);
+
+          g_assert_cmpuint (module.abi_index, ==, PV_UNSPECIFIED_ABI);
+        }
+    }
+}
+#endif
+
 /*
  * There is a special case for gameoverlayrenderer.so:
  * pv-adverb --ld-preload=/.../ubuntu12_32/gameoverlayrenderer.so is
@@ -944,9 +1080,13 @@ main (int argc,
   add_test ("/gameoverlayrenderer", test_gameoverlayrenderer);
   add_test ("/repetition", test_repetition);
 
-  /* This one isn't affected by whether we have the PvPerArchDirs or not */
+  /* These aren't affected by whether we have the PvPerArchDirs or not */
   g_test_add ("/cli", Fixture, NULL,
               setup, test_cli, teardown);
+#if PV_N_SUPPORTED_ARCHITECTURES >= 2
+  g_test_add ("/common-suffix", Fixture, NULL,
+              setup, test_common_suffix, teardown);
+#endif
 
   return g_test_run ();
 }
