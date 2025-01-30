@@ -1623,6 +1623,68 @@ test_string_ends_with (Fixture *f,
 }
 
 static void
+test_string_lstrip (Fixture *f,
+                    gconstpointer context)
+{
+  g_autoptr(GString) str = g_string_new ("foo");
+
+  _srt_string_lstrip (str, 'f');
+  g_assert_cmpstr (str->str, ==, "oo");
+  g_string_assign (str, "ffff");
+  _srt_string_lstrip (str, 'f');
+  _srt_string_lstrip (str, 'f');
+  g_assert_cmpstr (str->str, ==, "");
+}
+
+typedef struct
+{
+  const char *str;
+  ssize_t len;
+  gsize expected;
+} RIndexTest;
+
+static void
+test_string_rindex (Fixture *f,
+                    gconstpointer context)
+{
+  static const RIndexTest tests[] =
+  {
+    { "", -1, G_MAXSIZE },
+    { "!!!!", -1, 3 },
+    { "foo\0bar\0baz", 11, G_MAXSIZE },
+    { "foo!bar!baz", -1, 7 },
+    { "foo\0bar!b\0z", 11, 7 },
+    { "f!o\0bar-b\0z", 11, 1 },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (tests); i++)
+    {
+      const RIndexTest *test = &tests[i];
+      g_autoptr(GString) str = NULL;
+      gsize result;
+
+      str = g_string_new_len (test->str, test->len);
+      result = _srt_string_rindex (str, '!');
+      g_assert_cmpuint (result, ==, test->expected);
+    }
+}
+
+static void
+test_string_rstrip (Fixture *f,
+                    gconstpointer context)
+{
+  g_autoptr(GString) str = g_string_new ("foo");
+
+  _srt_string_rstrip (str, 'o');
+  g_assert_cmpstr (str->str, ==, "f");
+  g_string_assign (str, "ooo");
+  _srt_string_rstrip (str, 'o');
+  _srt_string_rstrip (str, 'o');
+  g_assert_cmpstr (str->str, ==, "");
+}
+
+static void
 test_string_read_fd_until_eof (Fixture *f,
                                gconstpointer context)
 {
@@ -1666,6 +1728,18 @@ test_string_read_fd_until_eof (Fixture *f,
       g_assert_cmpuint (buf->len, ==, strlen ("foobar0baz"));
       g_clear_error (&error);
     }
+}
+
+static void
+test_string_steal (Fixture *f,
+                    gconstpointer context)
+{
+  g_autoptr(GString) str = g_string_new ("foo");
+  g_autofree gchar *content = NULL;
+
+  content = _srt_string_steal (&str);
+  g_assert_cmpstr (content, ==, "foo");
+  g_assert_null (str);
 }
 
 struct
@@ -1849,8 +1923,16 @@ main (int argc,
               setup, test_str_is_integer, teardown);
   g_test_add ("/utils/string_ends_with", Fixture, NULL,
               setup, test_string_ends_with, teardown);
+  g_test_add ("/utils/string_lstrip", Fixture, NULL,
+              setup, test_string_lstrip, teardown);
+  g_test_add ("/utils/string_rindex", Fixture, NULL,
+              setup, test_string_rindex, teardown);
+  g_test_add ("/utils/string_rstrip", Fixture, NULL,
+              setup, test_string_rstrip, teardown);
   g_test_add ("/utils/string_read_fd_until_eof", Fixture, NULL,
               setup, test_string_read_fd_until_eof, teardown);
+  g_test_add ("/utils/string_steal", Fixture, NULL,
+              setup, test_string_steal, teardown);
   g_test_add ("/utils/syslog_level_parse", Fixture, NULL,
               setup, test_syslog_level_parse, teardown);
   g_test_add ("/utils/uevent-field", Fixture, NULL,
