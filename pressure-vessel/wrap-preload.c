@@ -75,39 +75,45 @@ export_path_for_preload (PvWrapContext *context,
   return g_steal_pointer (&parent);
 }
 
+/*
+ * remap_preload_for_runtime:
+ * @path_location: (inout): Path to a LD_PRELOAD or similar module
+ * @context: Context to use to check environment variables and
+ *  export the module if necessary
+ * @export_path: Path to use if `*path_location` needs to be exported
+ *  via @exports (for example if it contains `$LIB` or `$PLATFORM`,
+ *  then the @export_path will be truncated before that point)
+ * @flags: Flags to adjust behaviour
+ *
+ * Given a path in the graphics stack provider, replace it with a
+ * corresponding path in the final container: if it will appear in
+ * /run/host or similar, add that prefix, or if it is in a shareable
+ * location such as /home, ensure that it is included in @exports.
+ */
 static void
-append_preload_internal (PvWrapContext *context,
-                         GArray *modules,
-                         PvPreloadVariableIndex which,
-                         gsize abi_index,
-                         const char *export_path,
-                         const char *original_path,
-                         PvAppendPreloadFlags flags)
+remap_preload_for_runtime (gchar **path_location,
+                           PvWrapContext *context,
+                           const char *export_path,
+                           PvAppendPreloadFlags flags)
 {
-  PvAdverbPreloadModule blank = PV_ADVERB_PRELOAD_MODULE_INIT;
-  PvAdverbPreloadModule *module;
+  const char *original_path = *path_location;
   gboolean flatpak_subsandbox = ((flags & PV_APPEND_PRELOAD_FLAGS_FLATPAK_SUBSANDBOX) != 0);
-
-  /* Append a new, blank module and point to it */
-  g_array_append_vals (modules, &blank, 1);
-  module = &g_array_index (modules, PvAdverbPreloadModule, modules->len - 1);
-
-  module->index_in_preload_variables = which;
-  module->abi_index = abi_index;
 
   if (context->runtime != NULL
       && (g_str_has_prefix (original_path, "/usr/")
           || g_str_has_prefix (original_path, "/lib")
           || (flatpak_subsandbox && g_str_has_prefix (original_path, "/app/"))))
     {
+      g_autofree gchar *replacement = NULL;
       const char *target = flatpak_subsandbox ? "/run/parent" : "/run/host";
 
-      module->name = g_build_filename (target, original_path, NULL);
-      g_debug ("%s -> %s", original_path, module->name);
+      replacement = g_build_filename (target, original_path, NULL);
+      g_debug ("%s -> %s", original_path, replacement);
+      g_free (*path_location);
+      *path_location = g_steal_pointer (&replacement);
     }
   else
     {
-      module->name = g_strdup (original_path);
       g_debug ("%s -> unmodified", original_path);
 
       if (context->exports != NULL && export_path != NULL && export_path[0] == '/')
@@ -130,6 +136,32 @@ append_preload_internal (PvWrapContext *context,
             }
         }
     }
+}
+
+static void
+append_preload_internal (PvWrapContext *context,
+                         GArray *modules,
+                         PvPreloadVariableIndex which,
+                         gsize abi_index,
+                         const char *export_path,
+                         const char *original_path,
+                         PvAppendPreloadFlags flags)
+{
+  PvAdverbPreloadModule blank = PV_ADVERB_PRELOAD_MODULE_INIT;
+  PvAdverbPreloadModule *module;
+
+  /* Append a new, blank module and point to it */
+  g_array_append_vals (modules, &blank, 1);
+  module = &g_array_index (modules, PvAdverbPreloadModule, modules->len - 1);
+
+  module->index_in_preload_variables = which;
+  module->abi_index = abi_index;
+  /* Initially this is a path that is valid in the original execution
+   * context */
+  module->name = g_strdup (original_path);
+
+  /* We might have to rewrite the module name, or export it */
+  remap_preload_for_runtime (&module->name, context, export_path, flags);
 }
 
 /*
