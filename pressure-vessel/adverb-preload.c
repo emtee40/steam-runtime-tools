@@ -155,9 +155,87 @@ do_one_preload_module (const PvAdverbPreloadModule *module,
 }
 
 /*
- * For each architecture with a per-ABI prefix in @module,
- * re-combine the per-ABI prefix with the common suffix and handle it
- * as a separate entry in LD_PRELOAD.
+ * @module: The module we are setting up
+ * @search_path: A list of items to be joined with the separator to
+ *  form LD_AUDIT or LD_PRELOAD
+ * @lib_temp_dirs: A temporary directory with subdirectories per ABI
+ * @disambiguator: A sequence number used to create unique symlinks
+ *
+ * Attempt to set up a batch of related LD_PRELOAD modules taking advantage
+ * of a common suffix.
+ *
+ * For example, if we have a common suffix of foo/libpreload.so
+ * and architecture-specific prefixes /usr/lib32 and /usr/lib64,
+ * and disambiguator is 1, then we should create for example:
+ *
+ * /tmp/libs-123456/i686/1 -> /usr/lib32
+ * /tmp/libs-123456/xeon_phi/1 -> /usr/lib64
+ *
+ * and then add /tmp/libs-123456/${PLATFORM}/1/foo/libpreload.so
+ * to LD_PRELOAD. This ensures that libpreload.so can resolve its
+ * dependencies even if they use relative paths like ${ORIGIN}/libfoo.so
+ * or ${ORIGIN}/../libfoo.so.1, as long as they do not escape from the
+ * architecture-specific library directory.
+ *
+ * Return TRUE if we were able to set up all the required symlinks,
+ * FALSE if we need to fall back to break_up_preload_modules().
+ */
+static gboolean
+do_common_suffix (const PvAdverbPreloadModule *module,
+                  GPtrArray *search_path,
+                  PvPerArchDirs *lib_temp_dirs,
+                  gsize disambiguator)
+{
+  g_autofree gchar *subdir = g_strdup_printf ("%zu", disambiguator);
+  g_autofree gchar *platform_path = NULL;
+  gsize i;
+  int saved_errno;
+
+  if (lib_temp_dirs == NULL)
+    return FALSE;
+
+  g_debug ("Module %s is for multiple architectures with common suffix \"%s\"",
+           module->name, module->common_suffix);
+  platform_path = g_build_filename (lib_temp_dirs->libdl_token_path,
+                                    subdir, module->common_suffix, NULL);
+
+  for (i = 0; i < G_N_ELEMENTS (module->per_abi_prefixes); i++)
+    {
+      const char *target = module->per_abi_prefixes[i];
+
+      if (target != NULL)
+        {
+          g_autofree gchar *link = g_build_filename (lib_temp_dirs->abi_paths[i],
+                                                     subdir, NULL);
+
+          if (symlink (target, link) == 0)
+            {
+              g_debug ("created symlink %s -> %s", link, target);
+            }
+          else
+            {
+              saved_errno = errno;
+              g_debug ("Unable to create symlink %s -> %s: %s",
+                       link, target, g_strerror (saved_errno));
+              return FALSE;
+            }
+        }
+    }
+
+  ptr_array_add_unique (search_path, platform_path,
+                        g_str_equal, generic_strdup);
+  return TRUE;
+}
+
+/*
+ * @module: The module we are setting up, which must have a @common_suffix
+ *  and one or more @per_abi_prefixes
+ * @search_path: A list of items to be joined with the separator to
+ *  form LD_AUDIT or LD_PRELOAD
+ * @lib_temp_dirs: A temporary directory with subdirectories per ABI
+ *
+ * Combine the @common_suffix in @module with each prefix in @per_abi_prefixes
+ * and handle them as though they were a separate item per architecture/ABI.
  */
 static void
 break_up_preload_modules (const PvAdverbPreloadModule *module,
@@ -206,16 +284,8 @@ pv_adverb_set_up_preload_modules (FlatpakBwrap *wrapped_command,
 
       if (module->common_suffix != NULL)
         {
-          /*
-           * TODO: Instead of breaking up the batch and handling them
-           * individually, if we have a common suffix of foo/libpreload.so
-           * and architecture-specific prefixes /usr/lib32 and /usr/lib64,
-           * we should create for example:
-           * /tmp/libs-123456/i686/1 -> /usr/lib32
-           * /tmp/libs-123456/xeon_phi/1 -> /usr/lib64
-           * and then set LD_PRELOAD=/tmp/libs-123456/$PLATFORM/1/foo/libpreload.so
-           */
-          break_up_preload_modules (module, search_path, lib_temp_dirs);
+          if (!do_common_suffix (module, search_path, lib_temp_dirs, i))
+            break_up_preload_modules (module, search_path, lib_temp_dirs);
         }
       else
         {

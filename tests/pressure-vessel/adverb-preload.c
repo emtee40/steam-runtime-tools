@@ -295,7 +295,9 @@ test_biarch (Fixture *f,
 #if defined(__x86_64__) || defined(__i386__)
   if (f->lib_temp_dirs != NULL)
     {
-      g_string_append_printf (expected, ":%s/libMangoHud_shim.so",
+      /* This assumes that each LD_PRELOAD item creates a numbered symlink,
+       * which is an implementation detail but is true right now */
+      g_string_append_printf (expected, ":%s/3/mangohud/libMangoHud_shim.so",
                               f->lib_temp_dirs->libdl_token_path);
     }
   else
@@ -340,7 +342,9 @@ test_biarch (Fixture *f,
 
       g_string_assign (path, f->lib_temp_dirs->abi_paths[i]);
       g_string_append_c (path, G_DIR_SEPARATOR);
-      g_string_append (path, "libMangoHud_shim.so");
+      /* As above this assumes that each LD_PRELOAD item creates a
+       * numbered symlink */
+      g_string_append (path, "3");
 
       g_test_message ("readlink %s", path->str);
       target = flatpak_readlink (path->str, &local_error);
@@ -349,7 +353,7 @@ test_biarch (Fixture *f,
 
       g_string_assign (expected, "");
       g_string_append_printf (expected,
-                              "/usr/lib%u/mangohud/libMangoHud_shim.so",
+                              "/usr/lib%u",
                               pv_multiarch_details[i].sizeof_pointer * CHAR_BIT);
       g_assert_cmpstr (target, ==, expected->str);
     }
