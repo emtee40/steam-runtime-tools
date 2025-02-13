@@ -380,8 +380,14 @@ static const PreloadTest ld_preload_tests[] =
     .touch = { "/platform/plat-" PRIMARY_PLATFORM "/libpreloadP.so" },
     .touch_i386 = { "/platform/plat-" MOCK_PLATFORM_32 "/libpreloadP.so" },
     .expected = {
-      "/platform/plat-" PRIMARY_PLATFORM "/libpreloadP.so:abi=" PRIMARY_ABI,
-      "i386:/platform/plat-" MOCK_PLATFORM_32 "/libpreloadP.so:abi=" SRT_ABI_I386,
+      ("i386:"
+       "/platform/plat-$PLATFORM/libpreloadP.so"
+       ":prefix-" PRIMARY_ABI "=/platform/plat-" PRIMARY_PLATFORM
+       ":prefix-" SRT_ABI_I386 "=/platform/plat-" MOCK_PLATFORM_32
+       ":suffix=libpreloadP.so"),
+      ("!i386:"
+       "/platform/plat-" PRIMARY_PLATFORM "/libpreloadP.so"
+       ":abi=" PRIMARY_ABI),
     },
     /* We don't always export /platform, so we have to explicitly export this */
     .expected_exports = {
@@ -404,8 +410,14 @@ static const PreloadTest ld_preload_tests[] =
     .touch = { "/opt/" PRIMARY_LIB "/libpreloadL.so" },
     .touch_i386 = { "/opt/" MOCK_LIB_32 "/libpreloadL.so" },
     .expected = {
-      "/opt/" PRIMARY_LIB "/libpreloadL.so:abi=" PRIMARY_ABI,
-      "i386:/opt/" MOCK_LIB_32 "/libpreloadL.so:abi=" SRT_ABI_I386,
+      ("i386:"
+       "/opt/${LIB}/libpreloadL.so"
+       ":prefix-" PRIMARY_ABI "=/opt/" PRIMARY_LIB
+       ":prefix-" SRT_ABI_I386 "=/opt/" MOCK_LIB_32
+       ":suffix=libpreloadL.so"),
+      ("!i386:"
+       "/opt/" PRIMARY_LIB "/libpreloadL.so"
+       ":abi=" PRIMARY_ABI),
     },
     /* We don't always export /opt, so we have to explicitly export this */
     .expected_exports = {
@@ -492,8 +504,10 @@ static const PreloadTest ld_preload_tests[] =
     },
     .touch = { "=", "=" },
     .expected = {
-      "/steam/ubuntu12_64/gameoverlayrenderer.so:abi=" SRT_ABI_X86_64,
-      "/steam/ubuntu12_32/gameoverlayrenderer.so:abi=" SRT_ABI_I386,
+      "gameoverlayrenderer.so"
+      ":prefix-" SRT_ABI_X86_64 "=/steam/ubuntu12_64"
+      ":prefix-" SRT_ABI_I386 "=/steam/ubuntu12_32"
+      ":suffix=gameoverlayrenderer.so",
     },
     .expected_exports = {
       { "=", EXPORT_NONE },
@@ -509,11 +523,11 @@ static const PreloadTest ld_preload_tests[] =
         "/steam/ubuntu12_64/gameoverlayrenderer.so",
     },
     .touch = { "=", "=" },
-    /* Order is not preserved within one group: the primary architecture
-     * (always x86_64 on x86) comes first */
     .expected = {
-      "/steam/ubuntu12_64/gameoverlayrenderer.so:abi=" SRT_ABI_X86_64,
-      "/steam/ubuntu12_32/gameoverlayrenderer.so:abi=" SRT_ABI_I386,
+      "gameoverlayrenderer.so"
+      ":prefix-" SRT_ABI_X86_64 "=/steam/ubuntu12_64"
+      ":prefix-" SRT_ABI_I386 "=/steam/ubuntu12_32"
+      ":suffix=gameoverlayrenderer.so",
     },
     .expected_exports = {
       { "=", EXPORT_NONE },
@@ -525,8 +539,7 @@ static const PreloadTest ld_preload_tests[] =
   },
   {
     /* Modules of different basenames are not useful to combine
-     * (there's no common suffix), although we can't actually tell
-     * the difference right now except via debug messages */
+     * (there's no common suffix) */
     .input = {
         "/opt/ubuntu12_32/preload/one.so",
         "/opt/ubuntu12_64/preload/two.so",
@@ -552,10 +565,14 @@ static const PreloadTest ld_preload_tests[] =
     },
     .touch = { "=", "=", "=", "=" },
     .expected = {
-      "/opt/ubuntu12_64/also/samename.so:abi=" SRT_ABI_X86_64,
-      "/opt/ubuntu12_32/samename.so:abi=" SRT_ABI_I386,
-      "/opt/ubuntu12_64/samename.so:abi=" SRT_ABI_X86_64,
-      "/opt/ubuntu12_32/also/samename.so:abi=" SRT_ABI_I386,
+      "samename.so"
+      ":prefix-" SRT_ABI_X86_64 "=/opt/ubuntu12_64/also"
+      ":prefix-" SRT_ABI_I386 "=/opt/ubuntu12_32"
+      ":suffix=samename.so",
+      "samename.so"
+      ":prefix-" SRT_ABI_X86_64 "=/opt/ubuntu12_64"
+      ":prefix-" SRT_ABI_I386 "=/opt/ubuntu12_32/also"
+      ":suffix=samename.so",
     },
     .expected_exports = {
       { "=", EXPORT_VISIBLE },
@@ -626,8 +643,14 @@ static const PreloadTest ld_preload_tests[] =
      * the current namespace */
     .input = { "libfakeroot.so" },
     .expected = {
-      "/path/to/" PRIMARY_LIB "/libfakeroot.so:abi=" PRIMARY_ABI,
-      "i386:/path/to/" MOCK_LIB_32 "/libfakeroot.so:abi=" SRT_ABI_I386,
+      ("i386:"
+       "libfakeroot.so"
+       ":prefix-" PRIMARY_ABI "=/path/to/" PRIMARY_LIB
+       ":prefix-" SRT_ABI_I386 "=/path/to/" MOCK_LIB_32
+       ":suffix=libfakeroot.so"),
+      ("!i386:"
+       "/path/to/" PRIMARY_LIB "/libfakeroot.so"
+       ":abi=" PRIMARY_ABI),
     },
   },
   {
@@ -2139,7 +2162,8 @@ filter_expected_paths (const Config *config)
   g_autoptr(GPtrArray) filtered = g_ptr_array_new_with_free_func (NULL);
   gsize i, j;
 
-  /* Some of the expected paths are only expected to appear on i386.
+  /* Some of the expected paths are only expected to appear on i386,
+   * or are only expected to appear when i386 is unavailable.
    * Filter the list accordingly. */
   for (i = 0; i < G_N_ELEMENTS (ld_preload_tests); i++)
     {
@@ -2165,6 +2189,13 @@ filter_expected_paths (const Config *config)
               if (!(config->preload_flags & PV_APPEND_PRELOAD_FLAGS_ONE_ARCHITECTURE))
                 g_ptr_array_add (filtered, (char *) (path + strlen ("i386:")));
 #endif
+            }
+          else if (g_str_has_prefix (path, "!i386:"))
+            {
+#if defined(__i386__) || defined(__x86_64__)
+              if (config->preload_flags & PV_APPEND_PRELOAD_FLAGS_ONE_ARCHITECTURE)
+#endif
+                g_ptr_array_add (filtered, (char *) (path + strlen ("!i386:")));
             }
           else
             {
@@ -2303,7 +2334,7 @@ test_remap_ld_preload_no_runtime (Fixture *f,
 
       /* /steam/lib/gameoverlayrenderer.so is missing because we used the
        * equivalent of --remove-game-overlay */
-      if (strstr (expected, "/gameoverlayrenderer.so") != NULL)
+      if (strstr (expected, "gameoverlayrenderer.so") != NULL)
         n_gameoverlays++;
     }
 
@@ -2314,7 +2345,7 @@ test_remap_ld_preload_no_runtime (Fixture *f,
       const char *expected = g_ptr_array_index (filtered, j);
       const char *argument = g_ptr_array_index (argv, i);
 
-      while (strstr (expected, "/gameoverlayrenderer.so") != NULL)
+      while (strstr (expected, "gameoverlayrenderer.so") != NULL)
         {
           j++;
           expected = g_ptr_array_index (filtered, j);

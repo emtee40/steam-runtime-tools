@@ -349,6 +349,54 @@ append_preload_per_architecture (PvWrapContext *context,
       return;
     }
 
+  if (per_arch->n_found > 1)
+    {
+      PvAdverbPreloadModule blank = PV_ADVERB_PRELOAD_MODULE_INIT;
+      PvAdverbPreloadModule *module;
+
+      /* Append a new, blank module and point to it */
+      g_array_append_vals (modules, &blank, 1);
+      module = &g_array_index (modules, PvAdverbPreloadModule, modules->len - 1);
+
+      /* This will be used if we can find a common suffix */
+      module->index_in_preload_variables = which;
+
+      if (pv_adverb_preload_module_find_common_suffix (module, preload,
+                                                       per_arch->paths))
+        {
+          g_assert (module->name != NULL);
+          g_assert (module->common_suffix != NULL);
+          g_assert (module->abi_index == PV_UNSPECIFIED_ABI);
+
+          for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+            {
+              const char *prefix = module->per_abi_prefixes[i];
+              g_autofree gchar *composed_path = NULL;
+              g_autofree gchar *export_path = NULL;
+
+              if (prefix == NULL)
+                continue;
+
+              composed_path = g_build_filename (prefix, module->common_suffix, NULL);
+              export_path = export_path_for_preload (context, composed_path);
+
+              remap_preload_for_runtime (&module->per_abi_prefixes[i],
+                                         context,
+                                         export_path,
+                                         flags);
+            }
+
+          return;
+        }
+      else
+        {
+          /* We can't find a common suffix, so undo the temporary addition
+           * and fall back to using a separate PvAdverbPreloadModule
+           * for each architecture */
+          g_array_remove_index (modules, modules->len - 1);
+        }
+    }
+
   for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
     {
       const char *multiarch_tuple = pv_multiarch_details[i].tuple;
