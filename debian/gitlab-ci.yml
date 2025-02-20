@@ -496,9 +496,7 @@ deploy:
           when: never
         - if: '$CI_COMMIT_TAG'
           when: on_success
-        # To debug changes to this CI step, change this to when: on_success
-        # or when: manual, and push to a protected branch
-        - when: never
+        - when: on_success
     image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/debian:bullseye-slim
     before_script:
         - *common_before_script
