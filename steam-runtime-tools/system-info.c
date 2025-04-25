@@ -3741,6 +3741,8 @@ srt_system_info_list_glx_icds (SrtSystemInfo *self,
                                const char *multiarch_tuple,
                                SrtDriverFlags flags)
 {
+  if (g_strcmp0 (multiarch_tuple, "m68k-linux-gnu") == 0)
+    g_printerr ("this should not happen\n");
   return _srt_system_info_list_graphics_modules (self, multiarch_tuple, flags,
                                                  SRT_GRAPHICS_GLX_MODULE);
 }
