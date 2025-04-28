@@ -35,21 +35,31 @@ class TestCheapCopy(BaseTest):
         require_hard_links: bool = True,
     ):
         for path, dirs, files in os.walk(subset):
-            equivalent = os.path.join(superset, os.path.relpath(path, subset))
+            relative_dir = os.path.relpath(path, subset)
+            equivalent = os.path.join(superset, relative_dir)
 
             for d in dirs:
+                relative = os.path.join(relative_dir, d)
                 in_subset = os.path.join(path, d)
                 in_superset = os.path.join(equivalent, d)
 
                 if not os.path.isdir(in_superset):
                     raise AssertionError(
-                        '%r should be a directory', in_superset)
+                        f'{in_superset!r} should be a directory'
+                    )
 
                 info = os.stat(in_subset)
                 info2 = os.stat(in_superset)
-                self.assertEqual(info.st_mode, info2.st_mode)
+                self.assertEqual(
+                    info.st_mode,
+                    info2.st_mode,
+                    f'{relative!r} mode should match: '
+                    f'{subset!r} => {info.st_mode:#o}, '
+                    f'{superset!r} => {info2.st_mode:#o}'
+                )
 
             for f in files:
+                relative = os.path.join(relative_dir, f)
                 in_subset = os.path.join(path, f)
                 in_superset = os.path.join(equivalent, f)
 
@@ -59,18 +69,54 @@ class TestCheapCopy(BaseTest):
                 ):
                     target = os.readlink(in_subset)
                     target2 = os.readlink(in_superset)
-                    self.assertEqual(target, target2)
+                    self.assertEqual(
+                        target,
+                        target2,
+                        f'{relative!r} symlink should match: '
+                        f'{subset!r} => {target}, '
+                        f'{superset!r} => {target2}'
+                    )
                 else:
                     info = os.stat(in_subset)
                     info2 = os.stat(in_superset)
 
                     if require_hard_links:
-                        self.assertEqual(info.st_ino, info2.st_ino)
-                        self.assertEqual(info.st_dev, info2.st_dev)
+                        self.assertEqual(
+                            info.st_ino,
+                            info2.st_ino,
+                            f'{relative!r} inode should match: '
+                            f'{subset!r} => {info.st_ino}, '
+                            f'{superset!r} => {info2.st_ino}'
+                        )
+                        self.assertEqual(
+                            info.st_dev,
+                            info2.st_dev,
+                            f'{relative!r} device should match: '
+                            f'{subset!r} => {info.st_dev}, '
+                            f'{superset!r} => {info2.st_dev}'
+                        )
 
-                    self.assertEqual(info.st_mode, info2.st_mode)
-                    self.assertEqual(info.st_size, info2.st_size)
-                    self.assertEqual(int(info.st_mtime), int(info2.st_mtime))
+                    self.assertEqual(
+                        info.st_mode,
+                        info2.st_mode,
+                        f'{relative!r} mode should match: '
+                        f'{subset!r} => {info.st_mode:#o}, '
+                        f'{superset!r} => {info2.st_mode:#o}'
+                    )
+                    self.assertEqual(
+                        info.st_size,
+                        info2.st_size,
+                        f'{relative!r} size should match: '
+                        f'{subset!r} => {info.st_size}, '
+                        f'{superset!r} => {info2.st_size}'
+                    )
+                    self.assertEqual(
+                        int(info.st_mtime),
+                        int(info2.st_mtime),
+                        f'{relative!r} mtime should match: '
+                        f'{subset!r} => {info.st_mtime}, '
+                        f'{superset!r} => {info2.st_mtime}'
+                    )
 
     def assert_tree_is_same(self, left, right, require_hard_links=True):
         self.assert_tree_is_superset(left, right, require_hard_links)
