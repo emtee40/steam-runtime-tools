@@ -401,27 +401,6 @@ pv_wrap_append_preload (PvWrapContext *context,
 {
   SrtLoadableKind kind;
   SrtLoadableFlags loadable_flags;
-  const char *variable;
-
-  g_return_if_fail (preload != NULL);
-  g_return_if_fail (which >= 0);
-  g_return_if_fail (which < G_N_ELEMENTS (pv_preload_variables));
-
-  variable = pv_preload_variables[which].variable;
-
-  if (strstr (preload, "gtk3-nocsd") != NULL)
-    {
-      g_warning ("Disabling gtk3-nocsd %s: it is known to cause crashes.",
-                 variable);
-      return;
-    }
-
-  if (context->options.remove_game_overlay
-      && g_str_has_suffix (preload, "/gameoverlayrenderer.so"))
-    {
-      g_info ("Disabling Steam Overlay: %s", preload);
-      return;
-    }
 
   kind = _srt_loadable_classify (preload, &loadable_flags);
 
@@ -528,11 +507,34 @@ pv_wrap_append_preloads (PvWrapContext *context,
   for (i = 0; i < n_inputs; i++)
     {
       const WrapPreloadModule *input = inputs + i;
+      const char *preload = input->preload;
+      PvPreloadVariableIndex which = input->which;
+      const char *variable;
+
+      g_return_if_fail (preload != NULL);
+      g_return_if_fail (which >= 0);
+      g_return_if_fail (which < G_N_ELEMENTS (pv_preload_variables));
+
+      variable = pv_preload_variables[which].variable;
+
+      if (strstr (preload, "gtk3-nocsd") != NULL)
+        {
+          g_warning ("Disabling gtk3-nocsd %s: it is known to cause crashes.",
+                     variable);
+          continue;
+        }
+
+      if (context->options.remove_game_overlay
+          && g_str_has_suffix (preload, "/gameoverlayrenderer.so"))
+        {
+          g_info ("Disabling Steam Overlay: %s", preload);
+          continue;
+        }
 
       pv_wrap_append_preload (context,
                               modules,
-                              input->which,
-                              input->preload,
+                              which,
+                              preload,
                               flags);
     }
 
