@@ -56,6 +56,32 @@ pv_adverb_preload_module_clear (gpointer p)
 
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (PvAdverbPreloadModule, pv_adverb_preload_module_clear)
 
+typedef struct
+{
+  gchar *paths[PV_N_SUPPORTED_ARCHITECTURES];
+  gsize n_found;
+} PvPerArchPreloadDetails;
+
+#define PV_PER_ARCH_PRELOAD_DETAILS_INIT \
+{ \
+  .paths = { NULL }, \
+  .n_found = 0, \
+}
+
+static inline void
+pv_per_arch_preload_details_clear (gpointer p)
+{
+  PvPerArchPreloadDetails *self = p;
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (self->paths); i++)
+    g_clear_pointer (&self->paths[i], g_free);
+
+  self->n_found = 0;
+}
+
+G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (PvPerArchPreloadDetails, pv_per_arch_preload_details_clear)
+
 gchar *pv_adverb_preload_module_to_adverb_cli (PvAdverbPreloadModule *self);
 
 gboolean pv_adverb_preload_module_parse_adverb_cli (PvAdverbPreloadModule *self,

@@ -241,25 +241,25 @@ append_preload_unsupported_token (PvWrapContext *context,
 }
 
 /*
+ * @per_arch: (out): Must be initially empty
+ *
  * Deal with a LD_PRELOAD or LD_AUDIT module that contains tokens whose
  * expansion is ABI-dependent but otherwise fixed. We do these by
  * breaking it up into several ABI-dependent LD_PRELOAD modules, which
  * are recombined by pv-adverb. We have to do this because the expansion
  * of the ABI-dependent tokens could be different in the container, due
  * to using a different glibc.
- *
- * Arguments are the same as for pv_wrap_append_preload().
  */
 static void
-append_preload_per_architecture (PvWrapContext *context,
-                                 GArray *modules,
-                                 PvPreloadVariableIndex which,
-                                 const char *preload,
-                                 PvAppendPreloadFlags flags)
+split_preload_per_architecture (PvPerArchPreloadDetails *per_arch,
+                                const char *preload,
+                                PvAppendPreloadFlags flags)
 {
   g_autoptr(SrtSystemInfo) system_info = srt_system_info_new (NULL);
   gsize n_supported_architectures = PV_N_SUPPORTED_ARCHITECTURES;
   gsize i;
+
+  g_return_if_fail (per_arch->n_found == 0);
 
   if (flags & PV_APPEND_PRELOAD_FLAGS_ONE_ARCHITECTURE)
     {
@@ -269,18 +269,19 @@ append_preload_per_architecture (PvWrapContext *context,
 
   for (i = 0; i < n_supported_architectures; i++)
     {
-      g_autoptr(GString) mock_path = NULL;
-      g_autoptr(SrtLibrary) details = NULL;
       const gchar *multiarch_tuple = pv_multiarch_details[i].tuple;
-      const char *path = NULL;
+
+      g_assert (per_arch->paths[i] == NULL);
 
       if (!(flags & PV_APPEND_PRELOAD_FLAGS_IN_UNIT_TESTS))
         {
+          g_autoptr(SrtLibrary) details = NULL;
+
           srt_system_info_check_library (system_info,
                                          multiarch_tuple,
                                          preload,
                                          &details);
-          path = srt_library_get_absolute_path (details);
+          per_arch->paths[i] = g_strdup (srt_library_get_absolute_path (details));
         }
       else
         {
@@ -289,6 +290,7 @@ append_preload_per_architecture (PvWrapContext *context,
            * when we do unit testing.
            *
            * tests/pressure-vessel/wrap-setup.c is the other side of this. */
+          g_autoptr(GString) mock_path = NULL;
           g_autofree gchar *lib = NULL;
           const char *platform = NULL;
 
@@ -315,15 +317,41 @@ append_preload_per_architecture (PvWrapContext *context,
               g_string_replace (mock_path, "${PLATFORM}", platform, 0);
             }
 
-          path = mock_path->str;
-
           /* As a special case, pretend one 64-bit library failed to load,
            * so we can exercise what happens when there's only a 32-bit
            * library available. */
-          if (strstr (path, "only-32-bit") != NULL
+          if (strstr (mock_path->str, "only-32-bit") != NULL
               && strcmp (multiarch_tuple, SRT_ABI_I386) != 0)
-            path = NULL;
+            per_arch->paths[i] = NULL;
+          else
+            per_arch->paths[i] = g_string_free (g_steal_pointer (&mock_path), FALSE);
         }
+
+      if (per_arch->paths[i] != NULL)
+        per_arch->n_found++;
+    }
+}
+
+static void
+append_preload_per_architecture (PvWrapContext *context,
+                                 GArray *modules,
+                                 PvPerArchPreloadDetails *per_arch,
+                                 PvPreloadVariableIndex which,
+                                 const char *preload,
+                                 PvAppendPreloadFlags flags)
+{
+  gsize i;
+
+  if (per_arch->n_found == 0)
+    {
+      g_info ("Unable to load any per-architecture version of %s", preload);
+      return;
+    }
+
+  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+    {
+      const char *multiarch_tuple = pv_multiarch_details[i].tuple;
+      const char *path = per_arch->paths[i];
 
       if (path != NULL)
         {
@@ -345,6 +373,20 @@ append_preload_per_architecture (PvWrapContext *context,
                   multiarch_tuple, preload);
         }
     }
+}
+
+static void
+append_preload_split_per_architecture (PvWrapContext *context,
+                                       GArray *modules,
+                                       PvPreloadVariableIndex which,
+                                       const char *preload,
+                                       PvAppendPreloadFlags flags)
+{
+  g_auto(PvPerArchPreloadDetails) per_arch = PV_PER_ARCH_PRELOAD_DETAILS_INIT;
+
+  split_preload_per_architecture (&per_arch, preload, flags);
+  append_preload_per_architecture (context, modules, &per_arch, which,
+                                   preload, flags);
 }
 
 static void
@@ -401,11 +443,11 @@ append_preload_basename (PvWrapContext *context,
       g_debug ("Did not find \"%s\" in runtime or graphics stack provider, "
                "splitting architectures",
                preload);
-      append_preload_per_architecture (context,
-                                       modules,
-                                       which,
-                                       preload,
-                                       flags);
+      append_preload_split_per_architecture (context,
+                                             modules,
+                                             which,
+                                             preload,
+                                             flags);
     }
 }
 
@@ -463,11 +505,11 @@ pv_wrap_append_preload (PvWrapContext *context,
           {
             g_debug ("Found $LIB or $PLATFORM in \"%s\", splitting architectures",
                      preload);
-            append_preload_per_architecture (context,
-                                             modules,
-                                             which,
-                                             preload,
-                                             flags);
+            append_preload_split_per_architecture (context,
+                                                   modules,
+                                                   which,
+                                                   preload,
+                                                   flags);
           }
         else
           {
