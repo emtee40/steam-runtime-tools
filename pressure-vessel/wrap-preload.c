@@ -5,6 +5,7 @@
 
 #include "wrap-preload.h"
 
+#include "steam-runtime-tools/architecture-internal.h"
 #include "steam-runtime-tools/glib-backports-internal.h"
 #include "steam-runtime-tools/libdl-internal.h"
 #include "libglnx.h"
@@ -367,6 +368,11 @@ append_preload_per_architecture (PvWrapContext *context,
                                    path,
                                    flags);
         }
+      else if (per_arch->common_basename != NULL)
+        {
+          g_debug ("Didn't find a %s version of %s in this part of the list",
+                   multiarch_tuple, per_arch->common_basename);
+        }
       else
         {
           g_info ("Unable to load %s version of %s",
@@ -451,11 +457,72 @@ append_preload_basename (PvWrapContext *context,
     }
 }
 
+static void
+append_preload_simple_path (PvWrapContext *context,
+                            GArray *modules,
+                            PvPreloadVariableIndex which,
+                            gsize abi_index,
+                            const char *preload,
+                            PvAppendPreloadFlags flags)
+{
+  g_autofree gchar *export_path = export_path_for_preload (context, preload);
+
+  append_preload_internal (context, modules, which, abi_index,
+                           export_path, preload, flags);
+}
+
+static void
+defer_simple_path (PvPerArchPreloadDetails *simple_paths,
+                   gsize abi_index,
+                   const char *preload)
+{
+  g_assert (simple_paths->paths[abi_index] == NULL);
+  g_assert (simple_paths->index_in_preload_variables != PV_PRELOAD_VARIABLE_INDEX_NONE);
+
+  simple_paths->n_found++;
+  simple_paths->paths[abi_index] = g_strdup (preload);
+
+  /* preload could go out of scope, so we need to make this point into
+   * the copy that will remain valid */
+  if (simple_paths->common_basename == NULL)
+    simple_paths->common_basename = glnx_basename (simple_paths->paths[abi_index]);
+}
+
+/*
+ * Resume handling of any modules that were previously deferred in order
+ * to try to collect similar modules from other architectures.
+ */
+static void
+handle_deferred_simple_paths (PvWrapContext *context,
+                              GArray *modules,
+                              PvPerArchPreloadDetails *simple_paths,
+                              PvAppendPreloadFlags flags)
+{
+  if (simple_paths->common_basename != NULL)
+    {
+      /* @preload does not match the items previously stored in
+       * @simple_paths, so to preserve order, we need to process those
+       * before proceeding to the next item. */
+      g_assert (simple_paths->n_found != 0);
+      g_debug ("%zu implementation(s) of %s emitted as a group",
+               simple_paths->n_found, simple_paths->common_basename);
+      append_preload_per_architecture (context,
+                                       modules,
+                                       simple_paths,
+                                       simple_paths->index_in_preload_variables,
+                                       simple_paths->common_basename,
+                                       flags);
+      pv_per_arch_preload_details_clear (simple_paths);
+    }
+}
+
 /**
  * pv_wrap_append_preload:
  * @context: Context we are running in
  * @modules: (element-type PvAdverbPreloadModule): Array of LD_PRELOAD-like
  *  modules to populate
+ * @simple_paths: Array of per-architecture paths of %SRT_LOADABLE_KIND_PATH
+ *  that were previously seen and have not yet been processed
  * @which: Either `LD_AUDIT` or `LD_PRELOAD`
  * @preload: (type filename): Path of preloadable module in current
  *  namespace, possibly including special ld.so tokens such as `$LIB`,
@@ -469,6 +536,7 @@ append_preload_basename (PvWrapContext *context,
 static void
 pv_wrap_append_preload (PvWrapContext *context,
                         GArray *modules,
+                        PvPerArchPreloadDetails *simple_paths,
                         PvPreloadVariableIndex which,
                         const char *preload,
                         PvAppendPreloadFlags flags)
@@ -477,6 +545,82 @@ pv_wrap_append_preload (PvWrapContext *context,
   SrtLoadableFlags loadable_flags;
 
   kind = _srt_loadable_classify (preload, &loadable_flags);
+
+  if (kind == SRT_LOADABLE_KIND_PATH
+      && !(loadable_flags & (SRT_LOADABLE_FLAGS_ORIGIN
+                             | SRT_LOADABLE_FLAGS_DYNAMIC_TOKENS
+                             | SRT_LOADABLE_FLAGS_UNKNOWN_TOKENS
+                             | SRT_LOADABLE_FLAGS_ABI_DEPENDENT)))
+    {
+      /* The module is a simple path with no dynamic string tokens.
+       * Use @simple_paths to collect as many consecutive modules of
+       * the same basename, but different architectures, as possible.
+       * In particular we expect to be able to combine
+       * ~/.steam/root/ubuntu12_32/gameoverlayrenderer.so and
+       * ~/.steam/root/ubuntu12_64/gameoverlayrenderer.so into a single
+       * logical unit. */
+      const char *base = glnx_basename (preload);
+      const char *multiarch_tuple;
+      gsize pv_arch_index;
+
+      multiarch_tuple = _srt_architecture_guess_from_elf (AT_FDCWD, preload, NULL);
+
+      if (flags & PV_APPEND_PRELOAD_FLAGS_IN_UNIT_TESTS)
+        {
+          /* For unit testing purposes, we pretend that libraries with
+           * these strings in their path have their well-known architecture,
+           * rather than setting up a fully realistic ELF shared library. */
+          if (strstr (preload, "ubuntu12_32") != NULL)
+            multiarch_tuple = SRT_ABI_I386;
+          else if (strstr (preload, "ubuntu12_64") != NULL)
+            multiarch_tuple = SRT_ABI_X86_64;
+        }
+
+      pv_arch_index = pv_supported_architectures_find_tuple (multiarch_tuple);
+
+      if (base != NULL
+          && pv_arch_index < PV_N_SUPPORTED_ARCHITECTURES
+          && simple_paths->paths[pv_arch_index] == NULL
+          && simple_paths->index_in_preload_variables == which
+          && g_str_equal (base, simple_paths->common_basename))
+        {
+          /* This module is similar to the previous one we looked at,
+           * and there is a slot available to store it as a new
+           * per-architecture path, so save it until we have checked
+           * whether it's followed by additional similar modules
+           * (in practice that can't happen because we only support
+           * two architectures at a time, but if we supported a third
+           * architecture, it could) */
+          defer_simple_path (simple_paths, pv_arch_index, preload);
+          return;
+        }
+
+      /* We can't defer the current module until we have finished dealing
+       * with a previous set of modules (different basename or variables,
+       * or architecture already in use) so to preserve relative order,
+       * we have to do that first. */
+      handle_deferred_simple_paths (context, modules, simple_paths, flags);
+      g_assert (simple_paths->n_found == 0);
+      g_assert (simple_paths->common_basename == NULL);
+      g_assert (simple_paths->index_in_preload_variables == PV_PRELOAD_VARIABLE_INDEX_NONE);
+
+      /* Now that simple_paths is empty, we can probably defer the current
+       * module, starting a new set of modules */
+      if (base != NULL
+          && pv_arch_index < PV_N_SUPPORTED_ARCHITECTURES)
+        {
+          simple_paths->index_in_preload_variables = which;
+          defer_simple_path (simple_paths, pv_arch_index, preload);
+          return;
+        }
+    }
+  else
+    {
+      /* Before handling a module that cannot be deferred (for example
+       * if it contains dynamic string tokens), to preserve relative order
+       * we need to finish dealing with anything we previously deferred. */
+      handle_deferred_simple_paths (context, modules, simple_paths, flags);
+    }
 
   switch (kind)
     {
@@ -513,18 +657,11 @@ pv_wrap_append_preload (PvWrapContext *context,
           }
         else
           {
-            g_autofree gchar *export_path = export_path_for_preload (context, preload);
-
             /* All dynamic tokens should be handled above, so we can
              * assume that preload is a concrete filename */
             g_warn_if_fail ((loadable_flags & SRT_LOADABLE_FLAGS_DYNAMIC_TOKENS) == 0);
-            append_preload_internal (context,
-                                     modules,
-                                     which,
-                                     PV_UNSPECIFIED_ABI,
-                                     export_path,
-                                     preload,
-                                     flags);
+            append_preload_simple_path (context, modules, which,
+                                        PV_UNSPECIFIED_ABI, preload, flags);
           }
         break;
 
@@ -560,6 +697,7 @@ pv_wrap_append_preloads (PvWrapContext *context,
 {
   /* (element-type PvAdverbPreloadModule) */
   g_autoptr(GArray) modules = NULL;
+  g_auto(PvPerArchPreloadDetails) simple_paths = PV_PER_ARCH_PRELOAD_DETAILS_INIT;
   gsize i;
 
   g_return_if_fail (PV_IS_WRAP_CONTEXT (context));
@@ -607,10 +745,15 @@ pv_wrap_append_preloads (PvWrapContext *context,
 
       pv_wrap_append_preload (context,
                               modules,
+                              &simple_paths,
                               which,
                               preload,
                               flags);
     }
+
+  /* When we reach the end of the list, we might still be collecting
+   * modules that are simple paths, which we need to finish processing. */
+  handle_deferred_simple_paths (context, modules, &simple_paths, flags);
 
   for (i = 0; i < modules->len; i++)
     {

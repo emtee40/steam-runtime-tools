@@ -210,3 +210,26 @@ pv_supported_architectures_include_machine_type (SrtMachineType machine)
 
   return FALSE;
 }
+
+/*
+ * @multiarch_tuple: (nullable):
+ *
+ * Returns: The index of @multiarch_tuple in the supported architectures list,
+ *  or %G_MAXSIZE if not found
+ */
+gsize
+pv_supported_architectures_find_tuple (const char *multiarch_tuple)
+{
+  gsize i;
+
+  if (multiarch_tuple != NULL)
+    {
+      for (i = 0; i < G_N_ELEMENTS (pv_multiarch_details); i++)
+        {
+          if (g_str_equal (multiarch_tuple, pv_multiarch_details[i].tuple))
+            return i;
+        }
+    }
+
+  return G_MAXSIZE;
+}

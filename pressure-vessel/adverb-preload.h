@@ -16,6 +16,7 @@ typedef enum
 {
   PV_PRELOAD_VARIABLE_INDEX_LD_AUDIT,
   PV_PRELOAD_VARIABLE_INDEX_LD_PRELOAD,
+  PV_PRELOAD_VARIABLE_INDEX_NONE
 } PvPreloadVariableIndex;
 
 typedef struct
@@ -40,7 +41,7 @@ typedef struct
 #define PV_ADVERB_PRELOAD_MODULE_INIT \
 { \
   .name = NULL, \
-  .index_in_preload_variables = 0, \
+  .index_in_preload_variables = PV_PRELOAD_VARIABLE_INDEX_NONE, \
   .abi_index = PV_UNSPECIFIED_ABI, \
 }
 
@@ -59,25 +60,31 @@ G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (PvAdverbPreloadModule, pv_adverb_preload_modul
 typedef struct
 {
   gchar *paths[PV_N_SUPPORTED_ARCHITECTURES];
+  /* Borrowed from one of the @paths, or %NULL */
+  const char *common_basename;
   gsize n_found;
+  gsize index_in_preload_variables;
 } PvPerArchPreloadDetails;
 
 #define PV_PER_ARCH_PRELOAD_DETAILS_INIT \
 { \
   .paths = { NULL }, \
+  .common_basename = NULL, \
   .n_found = 0, \
+  .index_in_preload_variables = PV_PRELOAD_VARIABLE_INDEX_NONE, \
 }
 
 static inline void
 pv_per_arch_preload_details_clear (gpointer p)
 {
   PvPerArchPreloadDetails *self = p;
+  PvPerArchPreloadDetails blank = PV_PER_ARCH_PRELOAD_DETAILS_INIT;
   gsize i;
 
   for (i = 0; i < G_N_ELEMENTS (self->paths); i++)
     g_clear_pointer (&self->paths[i], g_free);
 
-  self->n_found = 0;
+  *self = blank;
 }
 
 G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (PvPerArchPreloadDetails, pv_per_arch_preload_details_clear)

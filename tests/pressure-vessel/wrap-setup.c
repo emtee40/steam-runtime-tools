@@ -343,11 +343,11 @@ typedef struct
 typedef struct
 {
   /* Array lengths are arbitrary, expand as required */
-  const char *input[2];
+  const char *input[4];
   const char *warning;
-  const char *touch[2];
+  const char *touch[4];
   const char *touch_i386[2];
-  const char *expected[2];
+  const char *expected[4];
   const ExpectedPreloadExports expected_exports[6];
 } PreloadTest;
 
@@ -491,7 +491,10 @@ static const PreloadTest ld_preload_tests[] =
         "/steam/ubuntu12_32/gameoverlayrenderer.so",
     },
     .touch = { "=", "=" },
-    .expected = { "=", "=" },
+    .expected = {
+      "/steam/ubuntu12_64/gameoverlayrenderer.so:abi=" SRT_ABI_X86_64,
+      "/steam/ubuntu12_32/gameoverlayrenderer.so:abi=" SRT_ABI_I386,
+    },
     .expected_exports = {
       { "=", EXPORT_NONE },
       { "=", EXPORT_NONE },
@@ -506,14 +509,76 @@ static const PreloadTest ld_preload_tests[] =
         "/steam/ubuntu12_64/gameoverlayrenderer.so",
     },
     .touch = { "=", "=" },
-    /* Order is preserved, for now (but this might not always be true) */
-    .expected = { "=", "=" },
+    /* Order is not preserved within one group: the primary architecture
+     * (always x86_64 on x86) comes first */
+    .expected = {
+      "/steam/ubuntu12_64/gameoverlayrenderer.so:abi=" SRT_ABI_X86_64,
+      "/steam/ubuntu12_32/gameoverlayrenderer.so:abi=" SRT_ABI_I386,
+    },
     .expected_exports = {
       { "=", EXPORT_NONE },
       { "=", EXPORT_NONE },
       { "/steam", EXPORT_NONE },
       { "/steam/ubuntu12_32", EXPORT_NONE },
       { "/steam/ubuntu12_64", EXPORT_NONE },
+    },
+  },
+  {
+    /* Modules of different basenames are not useful to combine
+     * (there's no common suffix), although we can't actually tell
+     * the difference right now except via debug messages */
+    .input = {
+        "/opt/ubuntu12_32/preload/one.so",
+        "/opt/ubuntu12_64/preload/two.so",
+    },
+    .touch = { "=", "=" },
+    .expected = {
+      "/opt/ubuntu12_32/preload/one.so:abi=" SRT_ABI_I386,
+      "/opt/ubuntu12_64/preload/two.so:abi=" SRT_ABI_X86_64,
+    },
+    .expected_exports = {
+      { "=", EXPORT_VISIBLE },
+      { "=", EXPORT_VISIBLE },
+    },
+  },
+  {
+    /* Corner case: more than one module of the same basename for the same
+     * architecture */
+    .input = {
+        "/opt/ubuntu12_32/samename.so",
+        "/opt/ubuntu12_64/also/samename.so",
+        "/opt/ubuntu12_64/samename.so",
+        "/opt/ubuntu12_32/also/samename.so",
+    },
+    .touch = { "=", "=", "=", "=" },
+    .expected = {
+      "/opt/ubuntu12_64/also/samename.so:abi=" SRT_ABI_X86_64,
+      "/opt/ubuntu12_32/samename.so:abi=" SRT_ABI_I386,
+      "/opt/ubuntu12_64/samename.so:abi=" SRT_ABI_X86_64,
+      "/opt/ubuntu12_32/also/samename.so:abi=" SRT_ABI_I386,
+    },
+    .expected_exports = {
+      { "=", EXPORT_VISIBLE },
+      { "=", EXPORT_VISIBLE },
+      { "=", EXPORT_VISIBLE },
+      { "=", EXPORT_VISIBLE },
+    },
+  },
+  {
+    /* Corner case: LD_AUDIT and LD_PRELOAD modules cannot be combined,
+     * even if they happen to have the same basename */
+    .input = {
+        "p:/opt/ubuntu12_32/preload/samename.so",
+        "a:/opt/ubuntu12_64/audit/samename.so",
+    },
+    .touch = { "=", "=" },
+    .expected = {
+      "p:/opt/ubuntu12_32/preload/samename.so:abi=" SRT_ABI_I386,
+      "a:/opt/ubuntu12_64/audit/samename.so:abi=" SRT_ABI_X86_64,
+    },
+    .expected_exports = {
+      { "=", EXPORT_VISIBLE },
+      { "=", EXPORT_VISIBLE },
     },
   },
 #endif
@@ -2238,7 +2303,7 @@ test_remap_ld_preload_no_runtime (Fixture *f,
 
       /* /steam/lib/gameoverlayrenderer.so is missing because we used the
        * equivalent of --remove-game-overlay */
-      if (g_str_has_suffix (expected, "/gameoverlayrenderer.so"))
+      if (strstr (expected, "/gameoverlayrenderer.so") != NULL)
         n_gameoverlays++;
     }
 
@@ -2249,7 +2314,7 @@ test_remap_ld_preload_no_runtime (Fixture *f,
       const char *expected = g_ptr_array_index (filtered, j);
       const char *argument = g_ptr_array_index (argv, i);
 
-      while (g_str_has_suffix (expected, "/gameoverlayrenderer.so"))
+      while (strstr (expected, "/gameoverlayrenderer.so") != NULL)
         {
           j++;
           expected = g_ptr_array_index (filtered, j);

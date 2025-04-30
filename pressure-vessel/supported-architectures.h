@@ -95,3 +95,4 @@ GPtrArray *pv_multiarch_details_get_libdirs (const PvMultiarchDetails *self,
                                              PvMultiarchLibdirsFlags flags);
 
 gboolean pv_supported_architectures_include_machine_type (SrtMachineType machine);
+gsize pv_supported_architectures_find_tuple (const char *multiarch_tuple);
