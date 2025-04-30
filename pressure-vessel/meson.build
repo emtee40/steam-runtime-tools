@@ -195,6 +195,8 @@ pressure_vessel_wrap_lib = static_library(
     'wrap-home.c',
     'wrap-pipewire.c',
     'wrap-pipewire.h',
+    'wrap-preload.c',
+    'wrap-preload.h',
     'wrap-setup.c',
     'wrap-setup.h',
   ],

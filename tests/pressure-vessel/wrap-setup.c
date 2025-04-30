@@ -40,6 +40,7 @@
 #include "supported-architectures.h"
 #include "wrap-context.h"
 #include "wrap-home.h"
+#include "wrap-preload.h"
 #include "wrap-setup.h"
 #include "utils.h"
 
