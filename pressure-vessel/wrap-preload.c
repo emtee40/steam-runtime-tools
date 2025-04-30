@@ -77,19 +77,23 @@ export_path_for_preload (PvWrapContext *context,
 
 static void
 append_preload_internal (PvWrapContext *context,
-                         GPtrArray *argv,
+                         GArray *modules,
                          PvPreloadVariableIndex which,
                          gsize abi_index,
                          const char *export_path,
                          const char *original_path,
                          PvAppendPreloadFlags flags)
 {
-  g_auto(PvAdverbPreloadModule) module = PV_ADVERB_PRELOAD_MODULE_INIT;
-  g_autofree gchar *arg = NULL;
+  PvAdverbPreloadModule blank = PV_ADVERB_PRELOAD_MODULE_INIT;
+  PvAdverbPreloadModule *module;
   gboolean flatpak_subsandbox = ((flags & PV_APPEND_PRELOAD_FLAGS_FLATPAK_SUBSANDBOX) != 0);
 
-  module.index_in_preload_variables = which;
-  module.abi_index = abi_index;
+  /* Append a new, blank module and point to it */
+  g_array_append_vals (modules, &blank, 1);
+  module = &g_array_index (modules, PvAdverbPreloadModule, modules->len - 1);
+
+  module->index_in_preload_variables = which;
+  module->abi_index = abi_index;
 
   if (context->runtime != NULL
       && (g_str_has_prefix (original_path, "/usr/")
@@ -98,12 +102,12 @@ append_preload_internal (PvWrapContext *context,
     {
       const char *target = flatpak_subsandbox ? "/run/parent" : "/run/host";
 
-      module.name = g_build_filename (target, original_path, NULL);
-      g_debug ("%s -> %s", original_path, module.name);
+      module->name = g_build_filename (target, original_path, NULL);
+      g_debug ("%s -> %s", original_path, module->name);
     }
   else
     {
-      module.name = g_strdup (original_path);
+      module->name = g_strdup (original_path);
       g_debug ("%s -> unmodified", original_path);
 
       if (context->exports != NULL && export_path != NULL && export_path[0] == '/')
@@ -126,10 +130,6 @@ append_preload_internal (PvWrapContext *context,
             }
         }
     }
-
-  arg = pv_adverb_preload_module_to_adverb_cli (&module);
-  g_return_if_fail (arg != NULL);
-  g_ptr_array_add (argv, g_steal_pointer (&arg));
 }
 
 /*
@@ -149,7 +149,7 @@ append_preload_internal (PvWrapContext *context,
  */
 static void
 append_preload_unsupported_token (PvWrapContext *context,
-                                  GPtrArray *argv,
+                                  GArray *modules,
                                   PvPreloadVariableIndex which,
                                   const char *preload,
                                   PvAppendPreloadFlags flags)
@@ -200,7 +200,7 @@ append_preload_unsupported_token (PvWrapContext *context,
     }
 
   append_preload_internal (context,
-                           argv,
+                           modules,
                            which,
                            PV_UNSPECIFIED_ABI,
                            export_path,
@@ -220,7 +220,7 @@ append_preload_unsupported_token (PvWrapContext *context,
  */
 static void
 append_preload_per_architecture (PvWrapContext *context,
-                                 GPtrArray *argv,
+                                 GArray *modules,
                                  PvPreloadVariableIndex which,
                                  const char *preload,
                                  PvAppendPreloadFlags flags)
@@ -300,7 +300,7 @@ append_preload_per_architecture (PvWrapContext *context,
           g_debug ("Found %s version of %s at %s",
                    multiarch_tuple, preload, path);
           append_preload_internal (context,
-                                   argv,
+                                   modules,
                                    which,
                                    i,
                                    export_path,
@@ -317,7 +317,7 @@ append_preload_per_architecture (PvWrapContext *context,
 
 static void
 append_preload_basename (PvWrapContext *context,
-                         GPtrArray *argv,
+                         GArray *modules,
                          PvPreloadVariableIndex which,
                          const char *preload,
                          PvAppendPreloadFlags flags)
@@ -353,7 +353,7 @@ append_preload_basename (PvWrapContext *context,
                preload,
                pv_preload_variables[which].variable);
       append_preload_internal (context,
-                               argv,
+                               modules,
                                which,
                                PV_UNSPECIFIED_ABI,
                                NULL,  /* don't export anything */
@@ -370,7 +370,7 @@ append_preload_basename (PvWrapContext *context,
                "splitting architectures",
                preload);
       append_preload_per_architecture (context,
-                                       argv,
+                                       modules,
                                        which,
                                        preload,
                                        flags);
@@ -380,7 +380,8 @@ append_preload_basename (PvWrapContext *context,
 /**
  * pv_wrap_append_preload:
  * @context: Context we are running in
- * @argv: (element-type filename): Array of command-line options to populate
+ * @modules: (element-type PvAdverbPreloadModule): Array of LD_PRELOAD-like
+ *  modules to populate
  * @which: Either `LD_AUDIT` or `LD_PRELOAD`
  * @preload: (type filename): Path of preloadable module in current
  *  namespace, possibly including special ld.so tokens such as `$LIB`,
@@ -389,11 +390,11 @@ append_preload_basename (PvWrapContext *context,
  * @flags: Flags to adjust behaviour
  *
  * Adjust @preload to be valid for the container and append it
- * to @argv.
+ * to @modules.
  */
 static void
 pv_wrap_append_preload (PvWrapContext *context,
-                        GPtrArray *argv,
+                        GArray *modules,
                         PvPreloadVariableIndex which,
                         const char *preload,
                         PvAppendPreloadFlags flags)
@@ -430,7 +431,7 @@ pv_wrap_append_preload (PvWrapContext *context,
         /* Basenames can't have dynamic string tokens. */
         g_warn_if_fail ((loadable_flags & SRT_LOADABLE_FLAGS_DYNAMIC_TOKENS) == 0);
         append_preload_basename (context,
-                                 argv,
+                                 modules,
                                  which,
                                  preload,
                                  flags);
@@ -442,7 +443,7 @@ pv_wrap_append_preload (PvWrapContext *context,
                               | SRT_LOADABLE_FLAGS_UNKNOWN_TOKENS))
           {
             append_preload_unsupported_token (context,
-                                              argv,
+                                              modules,
                                               which,
                                               preload,
                                               flags);
@@ -452,7 +453,7 @@ pv_wrap_append_preload (PvWrapContext *context,
             g_debug ("Found $LIB or $PLATFORM in \"%s\", splitting architectures",
                      preload);
             append_preload_per_architecture (context,
-                                             argv,
+                                             modules,
                                              which,
                                              preload,
                                              flags);
@@ -465,7 +466,7 @@ pv_wrap_append_preload (PvWrapContext *context,
              * assume that preload is a concrete filename */
             g_warn_if_fail ((loadable_flags & SRT_LOADABLE_FLAGS_DYNAMIC_TOKENS) == 0);
             append_preload_internal (context,
-                                     argv,
+                                     modules,
                                      which,
                                      PV_UNSPECIFIED_ABI,
                                      export_path,
@@ -504,6 +505,8 @@ pv_wrap_append_preloads (PvWrapContext *context,
                          gsize n_inputs,
                          PvAppendPreloadFlags flags)
 {
+  /* (element-type PvAdverbPreloadModule) */
+  g_autoptr(GArray) modules = NULL;
   gsize i;
 
   g_return_if_fail (PV_IS_WRAP_CONTEXT (context));
@@ -516,14 +519,31 @@ pv_wrap_append_preloads (PvWrapContext *context,
 
   g_debug ("Adjusting LD_AUDIT/LD_PRELOAD modules...");
 
+  modules = g_array_sized_new (FALSE,   /* not zero-terminated */
+                               TRUE,    /* zero-fill new items */
+                               sizeof (PvAdverbPreloadModule),
+                               n_inputs);
+  g_array_set_clear_func (modules, pv_adverb_preload_module_clear);
+
   for (i = 0; i < n_inputs; i++)
     {
       const WrapPreloadModule *input = inputs + i;
 
       pv_wrap_append_preload (context,
-                              argv,
+                              modules,
                               input->which,
                               input->preload,
                               flags);
+    }
+
+  for (i = 0; i < modules->len; i++)
+    {
+      g_autofree gchar *arg = NULL;
+      PvAdverbPreloadModule *module;
+
+      module = &g_array_index (modules, PvAdverbPreloadModule, i);
+      arg = pv_adverb_preload_module_to_adverb_cli (module);
+      g_return_if_fail (arg != NULL);
+      g_ptr_array_add (argv, g_steal_pointer (&arg));
     }
 }
