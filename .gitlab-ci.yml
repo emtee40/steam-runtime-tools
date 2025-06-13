@@ -208,6 +208,20 @@ package:sniper:amd64:
         BUILD_IMAGE: '${SNIPER_DOCKER_REGISTRY}/${SNIPER_DOCKER_IMAGE}'
         STEAM_CI_DEB_BUILD: binary
 
+package:steamrt4:amd64:
+    extends: .build_deb
+    rules:
+        - if: '$STEAMRT4_DOCKER_REGISTRY == ""'
+          when: never
+        - if: '$STEAMRT4_DOCKER_IMAGE == ""'
+          when: never
+        - if: '$STEAMRT4_APT_SOURCES_FILE == ""'
+          when: never
+        - when: on_success
+    variables:
+        BUILD_IMAGE: '${STEAMRT4_DOCKER_REGISTRY}/${STEAMRT4_DOCKER_IMAGE}'
+        STEAM_CI_DEB_BUILD: binary
+
 build:devel:
     stage: build
     needs: []
