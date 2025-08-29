@@ -606,6 +606,15 @@ static void
 srt_system_info_class_init (SrtSystemInfoClass *cls)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (cls);
+  const SrtKnownArchitecture *known = _srt_architecture_get_known ();
+
+  /* Register interned strings for all known architectures,
+   * so that normally we will not need to copy anything */
+  while (known->multiarch_tuple != NULL)
+    {
+      (void) g_quark_from_static_string (known->multiarch_tuple);
+      known++;
+    }
 
   object_class->get_property = srt_system_info_get_property;
   object_class->set_property = srt_system_info_set_property;
