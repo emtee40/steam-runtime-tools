@@ -84,3 +84,8 @@ gchar *pv_graphics_provider_choose_mount_point (const char *path_in_current_ns,
                                                 const char *specific_tuple,
                                                 PvRuntimeFlags flags,
                                                 GError **error);
+
+GPtrArray *pv_graphics_provider_build_array (const char *provider_path,
+                                             SrtMachineType host_machine,
+                                             PvRuntimeFlags flags,
+                                             GError **error);

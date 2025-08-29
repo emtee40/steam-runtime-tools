@@ -766,3 +766,55 @@ pv_graphics_provider_choose_mount_point (const char *path_in_current_ns,
 
   return g_strdup ("/run/gfx/main");
 }
+
+GPtrArray *
+pv_graphics_provider_build_array (const char *provider_path,
+                                  SrtMachineType host_machine,
+                                  PvRuntimeFlags flags,
+                                  GError **error)
+{
+  g_autoptr(GPtrArray) ret = g_ptr_array_new_with_free_func (g_object_unref);
+  g_autoptr(PvGraphicsProvider) graphics_provider = NULL;
+  g_autofree gchar *mount_point = NULL;
+
+  mount_point = pv_graphics_provider_choose_mount_point (provider_path,
+                                                         NULL,
+                                                         flags,
+                                                         error);
+
+  if (mount_point == NULL)
+    return NULL;
+
+  graphics_provider = pv_graphics_provider_new (provider_path,
+                                                mount_point,
+                                                PV_GRAPHICS_PROVIDER_FLAGS_NONE,
+                                                error);
+
+  if (graphics_provider == NULL)
+    return NULL;
+
+  g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
+
+  if (flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT)
+    {
+      /* Also include the real host graphics stack to allow thunking.
+       * To avoid enumerating the same DRIs/layers twice, we only do
+       * this if the host is not a supported architecture. */
+      if (!pv_supported_architectures_include_machine_type (host_machine))
+        {
+          /* The trailing slash is needed to allow open(2) to work even if
+           * it's using the O_NOFOLLOW flag. */
+          graphics_provider = pv_graphics_provider_new ("/proc/self/root/",
+                                                        "/proc/self/root/",
+                                                        PV_GRAPHICS_PROVIDER_FLAGS_INTERPRETER_HOST,
+                                                        error);
+
+          if (graphics_provider == NULL)
+            return NULL;
+
+          g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
+        }
+    }
+
+  return g_steal_pointer (&ret);
+}

@@ -195,6 +195,7 @@ fixture_create_runtime (Fixture *f,
                         PvRuntimeFlags flags)
 {
   g_autoptr(GError) local_error = NULL;
+  g_autoptr(GPtrArray) graphics_providers = NULL;
   g_autoptr(PvGraphicsProvider) graphics_provider = NULL;
   const char *gfx_in_container;
 
@@ -211,12 +212,13 @@ fixture_create_runtime (Fixture *f,
                                                 &local_error);
   g_assert_no_error (local_error);
   g_assert_nonnull (graphics_provider);
+  graphics_providers = g_ptr_array_new_with_free_func (g_object_unref);
+  g_ptr_array_add (graphics_providers, g_object_ref (graphics_provider));
 
   f->context->runtime = pv_runtime_new (f->mock_runtime,
                                         f->var,
                                         NULL,
-                                        graphics_provider,
-                                        NULL,
+                                        graphics_providers,
                                         _srt_peek_environ_nonnull (),
                                         (flags
                                          | PV_RUNTIME_FLAGS_VERBOSE
