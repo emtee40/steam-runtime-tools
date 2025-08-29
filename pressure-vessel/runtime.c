@@ -1253,6 +1253,7 @@ pv_runtime_create_copy (PvRuntime *self,
 typedef struct
 {
   const PvMultiarchDetails *details;
+  const char * const *indep_tuples;   /* must be statically allocated */
   PvRuntimeFlags flags;
   PvGraphicsProvider *provider;
   GCancellable *cancellable;
@@ -1261,6 +1262,7 @@ typedef struct
 /* Called in main thread */
 static EnumerationThreadInputs *
 enumeration_thread_inputs_new (const PvMultiarchDetails *details,
+                               const char * const *indep_tuples,
                                PvRuntimeFlags flags,
                                PvGraphicsProvider *provider,
                                GCancellable *cancellable)
@@ -1268,6 +1270,7 @@ enumeration_thread_inputs_new (const PvMultiarchDetails *details,
   EnumerationThreadInputs *self = g_new0 (EnumerationThreadInputs, 1);
 
   self->details = details;
+  self->indep_tuples = indep_tuples;
   self->flags = flags;
   self->provider = g_object_ref (provider);
   self->cancellable = g_object_ref (cancellable);
@@ -1423,7 +1426,9 @@ enumerate_indep (gpointer data)
   g_autoptr(SrtSystemInfo) system_info =
     pv_graphics_provider_create_system_info (inputs->provider);
 
-  cache_indep_graphics_stack (system_info, inputs->flags, pv_multiarch_tuples,
+  cache_indep_graphics_stack (system_info,
+                              inputs->flags,
+                              inputs->indep_tuples,
                               inputs->cancellable);
 
   enumeration_thread_inputs_free (inputs);
@@ -1488,7 +1493,9 @@ enumeration_thread_start_arch (EnumerationThread *self,
 
   self->cancellable = g_cancellable_new ();
   self->thread = g_thread_new (details->tuple, enumerate_arch,
-                               enumeration_thread_inputs_new (details, flags,
+                               enumeration_thread_inputs_new (details,
+                                                              NULL,
+                                                              flags,
                                                               provider,
                                                               self->cancellable));
 }
@@ -1496,6 +1503,7 @@ enumeration_thread_start_arch (EnumerationThread *self,
 /* Must be called in main thread */
 static void
 enumeration_thread_start_indep (EnumerationThread *self,
+                                const char * const *tuples,
                                 PvRuntimeFlags flags,
                                 PvGraphicsProvider *provider,
                                 const gchar *thread_name)
@@ -1507,7 +1515,9 @@ enumeration_thread_start_indep (EnumerationThread *self,
   self->cancellable = g_cancellable_new ();
   self->thread = g_thread_new (thread_name == NULL ? "cross-architecture" : thread_name,
                                enumerate_indep,
-                               enumeration_thread_inputs_new (NULL, flags,
+                               enumeration_thread_inputs_new (NULL,
+                                                              tuples,
+                                                              flags,
                                                               provider,
                                                               self->cancellable));
 }
@@ -1544,12 +1554,14 @@ pv_runtime_initable_init (GInitable *initable,
       gsize i;
 
       enumeration_thread_start_indep (&self->indep_thread,
+                                      pv_multiarch_tuples,
                                       self->flags,
                                       self->provider, NULL);
 
       if (self->interpreter_host_provider != NULL)
         {
           enumeration_thread_start_indep (&self->host_thread,
+                                          pv_multiarch_as_emulator_tuples,
                                           self->flags,
                                           self->interpreter_host_provider,
                                           "real-host");
