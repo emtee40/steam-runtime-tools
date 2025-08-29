@@ -1274,13 +1274,15 @@ pv_runtime_initable_init (GInitable *initable,
     {
       pv_graphics_provider_start_enumeration (self->provider,
                                               self->flags,
-                                              pv_multiarch_tuples,
+                                              pv_runtime_multiarch_quarks,
+                                              G_N_ELEMENTS (pv_runtime_multiarch_quarks),
                                               NULL);
 
       if (self->interpreter_host_provider != NULL)
         pv_graphics_provider_start_enumeration (self->interpreter_host_provider,
                                                 self->flags,
-                                                pv_multiarch_as_emulator_tuples,
+                                                pv_runtime_emulator_quarks,
+                                                G_N_ELEMENTS (pv_runtime_emulator_quarks),
                                                 "real-host");
     }
 

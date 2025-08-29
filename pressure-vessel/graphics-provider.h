@@ -72,7 +72,8 @@ SrtSystemInfo *pv_graphics_provider_create_system_info (PvGraphicsProvider *self
 
 void pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
                                              PvRuntimeFlags flags,
-                                             const char * const *tuples,
+                                             const GQuark *tuples,
+                                             gsize n_tuples,
                                              const char *label);
 SrtSystemInfo *pv_graphics_provider_get_system_info (PvGraphicsProvider *self,
                                                      const char *tuple);

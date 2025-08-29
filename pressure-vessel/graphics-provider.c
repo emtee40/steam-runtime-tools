@@ -45,35 +45,20 @@ typedef struct
 
 /* Called in main thread */
 static EnumerationThreadInputs *
-enumeration_thread_inputs_new (GQuark arch_tuple,
-                               const char * const *indep_tuples,
+enumeration_thread_inputs_new (const GQuark *tuples,
+                               gsize n_tuples,
                                PvRuntimeFlags runtime_flags,
                                PvGraphicsProvider *provider,
                                GCancellable *cancellable)
 {
   EnumerationThreadInputs *self = g_new0 (EnumerationThreadInputs, 1);
 
-  g_return_val_if_fail (arch_tuple == 0 || indep_tuples == NULL, NULL);
+  g_return_val_if_fail (n_tuples >= 1, NULL);
 
   self->runtime_flags = runtime_flags;
   self->provider_flags = provider->flags;
   self->system_info = pv_graphics_provider_create_system_info (provider);
-
-  if (arch_tuple != 0)
-    {
-      const char * const single_architecture[] =
-        {
-          g_quark_to_string (arch_tuple),
-          NULL,
-        };
-
-      srt_system_info_set_multiarch_tuples (self->system_info, single_architecture);
-    }
-  else if (indep_tuples != NULL)
-    {
-      srt_system_info_set_multiarch_tuples (self->system_info, indep_tuples);
-    }
-
+  _srt_system_info_set_multiarch_quarks (self->system_info, tuples, n_tuples);
   self->cancellable = g_object_ref (cancellable);
   return self;
 }
@@ -302,8 +287,8 @@ enumeration_thread_start_arch (EnumerationThread *self,
   self->arch_tuple = tuple;
   self->cancellable = g_cancellable_new ();
   self->thread = g_thread_new (g_quark_to_string (tuple), enumerate_arch,
-                               enumeration_thread_inputs_new (self->arch_tuple,
-                                                              NULL,
+                               enumeration_thread_inputs_new (&self->arch_tuple,
+                                                              1,
                                                               flags,
                                                               provider,
                                                               self->cancellable));
@@ -312,7 +297,8 @@ enumeration_thread_start_arch (EnumerationThread *self,
 /* Must be called in main thread */
 static void
 enumeration_thread_start_indep (EnumerationThread *self,
-                                const char * const *tuples,
+                                const GQuark *tuples,
+                                gsize n_tuples,
                                 PvRuntimeFlags flags,
                                 PvGraphicsProvider *provider,
                                 const gchar *thread_name)
@@ -324,8 +310,8 @@ enumeration_thread_start_indep (EnumerationThread *self,
   self->cancellable = g_cancellable_new ();
   self->thread = g_thread_new (thread_name == NULL ? "cross-architecture" : thread_name,
                                enumerate_indep,
-                               enumeration_thread_inputs_new (0,
-                                                              tuples,
+                               enumeration_thread_inputs_new (tuples,
+                                                              n_tuples,
                                                               flags,
                                                               provider,
                                                               self->cancellable));
@@ -607,6 +593,7 @@ pv_graphics_provider_create_system_info (PvGraphicsProvider *self)
  * @self: The graphics provider
  * @flags: Flags affecting the information that will be collected
  * @tuples: Architectures to cover
+ * @n_tuples: Number of architectures
  * @label: (nullable): An arbitrary string
  *
  * Start gathering system information in several background threads.
@@ -617,22 +604,18 @@ pv_graphics_provider_create_system_info (PvGraphicsProvider *self)
  *
  * This function must be called in the main thread.
  * Calling this function more than once is not useful.
- *
- * @tuples must be statically allocated (valid forever).
  */
 void
 pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
                                         PvRuntimeFlags flags,
-                                        const char * const *tuples,
+                                        const GQuark *tuples,
+                                        gsize n_tuples,
                                         const char *label)
 {
   PvGraphicsProviderPrivate *priv = pv_graphics_provider_get_instance_private (self);
-  gsize n_architectures;
   gsize i;
 
   g_return_if_fail (g_thread_self () == priv->main_thread);
-
-  n_architectures = _srt_strv_length (tuples);
 
   /* If asked to run single-threaded (for more deterministic output),
    * defer enumeration until pv_graphics_provider_dup_system_info(). */
@@ -655,18 +638,19 @@ pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
 
   enumeration_thread_start_indep (&priv->indep_thread,
                                   tuples,
+                                  n_tuples,
                                   flags,
                                   self,
                                   label);
 
-  if (n_architectures > 0)
+  if (n_tuples > 0)
     {
-      priv->n_arch_threads = n_architectures;
-      priv->arch_threads = g_new0 (EnumerationThread, n_architectures);
+      priv->n_arch_threads = n_tuples;
+      priv->arch_threads = g_new0 (EnumerationThread, n_tuples);
 
-      for (i = 0; i < n_architectures; i++)
+      for (i = 0; i < n_tuples; i++)
         enumeration_thread_start_arch (&priv->arch_threads[i],
-                                       g_quark_from_static_string (tuples[i]),
+                                       tuples[i],
                                        flags,
                                        self);
     }
