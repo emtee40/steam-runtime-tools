@@ -1255,16 +1255,16 @@ typedef struct
 {
   const PvMultiarchDetails *details;
   const char * const *indep_tuples;   /* must be statically allocated */
-  PvRuntimeFlags flags;
   PvGraphicsProvider *provider;
   GCancellable *cancellable;
+  PvRuntimeFlags runtime_flags;
 } EnumerationThreadInputs;
 
 /* Called in main thread */
 static EnumerationThreadInputs *
 enumeration_thread_inputs_new (const PvMultiarchDetails *details,
                                const char * const *indep_tuples,
-                               PvRuntimeFlags flags,
+                               PvRuntimeFlags runtime_flags,
                                PvGraphicsProvider *provider,
                                GCancellable *cancellable)
 {
@@ -1272,7 +1272,7 @@ enumeration_thread_inputs_new (const PvMultiarchDetails *details,
 
   self->details = details;
   self->indep_tuples = indep_tuples;
-  self->flags = flags;
+  self->runtime_flags = runtime_flags;
   self->provider = g_object_ref (provider);
   self->cancellable = g_object_ref (cancellable);
   return self;
@@ -1428,7 +1428,7 @@ enumerate_indep (gpointer data)
     pv_graphics_provider_create_system_info (inputs->provider);
 
   cache_indep_graphics_stack (system_info,
-                              inputs->flags,
+                              inputs->runtime_flags,
                               inputs->indep_tuples,
                               inputs->cancellable);
 
