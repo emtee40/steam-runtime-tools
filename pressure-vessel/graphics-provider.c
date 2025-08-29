@@ -37,10 +37,8 @@ enum {
 
 typedef struct
 {
-  const char * const *indep_tuples;   /* must be statically allocated */
   SrtSystemInfo *system_info;
   GCancellable *cancellable;
-  GQuark arch_tuple;
   PvRuntimeFlags runtime_flags;
   PvGraphicsProviderFlags provider_flags;
 } EnumerationThreadInputs;
@@ -55,11 +53,27 @@ enumeration_thread_inputs_new (GQuark arch_tuple,
 {
   EnumerationThreadInputs *self = g_new0 (EnumerationThreadInputs, 1);
 
-  self->arch_tuple = arch_tuple;
-  self->indep_tuples = indep_tuples;
+  g_return_val_if_fail (arch_tuple == 0 || indep_tuples == NULL, NULL);
+
   self->runtime_flags = runtime_flags;
   self->provider_flags = provider->flags;
   self->system_info = pv_graphics_provider_create_system_info (provider);
+
+  if (arch_tuple != 0)
+    {
+      const char * const single_architecture[] =
+        {
+          g_quark_to_string (arch_tuple),
+          NULL,
+        };
+
+      srt_system_info_set_multiarch_tuples (self->system_info, single_architecture);
+    }
+  else if (indep_tuples != NULL)
+    {
+      srt_system_info_set_multiarch_tuples (self->system_info, indep_tuples);
+    }
+
   self->cancellable = g_object_ref (cancellable);
   return self;
 }
@@ -78,10 +92,13 @@ static gpointer
 enumerate_arch (gpointer data)
 {
   EnumerationThreadInputs *inputs = data;
-  const char *tuple = g_quark_to_string (inputs->arch_tuple);
-  G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer =
-    _srt_profiling_start ("Enumerating %s drivers in thread", tuple);
+  const char *tuple;
+  g_autoptr(SrtProfilingTimer) timer = NULL;
   g_autoptr(SrtSystemInfo) system_info = g_steal_pointer (&inputs->system_info);
+
+  tuple = srt_system_info_get_primary_multiarch_tuple (system_info);
+  g_return_val_if_fail (tuple != NULL, NULL);
+  timer = _srt_profiling_start ("Enumerating %s drivers in thread", tuple);
 
   if (g_cancellable_is_cancelled (inputs->cancellable))
     goto out;
@@ -147,7 +164,6 @@ out:
 static void
 cache_indep_graphics_stack (SrtSystemInfo *system_info,
                             PvRuntimeFlags flags,
-                            const char * const *multiarch_tuples,
                             GCancellable *cancellable)
 {
   if (g_cancellable_is_cancelled (cancellable))
@@ -159,7 +175,7 @@ cache_indep_graphics_stack (SrtSystemInfo *system_info,
         _srt_profiling_start ("Enumerating EGL ICDs in thread");
       G_GNUC_UNUSED g_autoptr(SrtObjectList) drivers = NULL;
 
-      drivers = srt_system_info_list_egl_icds (system_info, multiarch_tuples);
+      drivers = srt_system_info_list_egl_icds (system_info, NULL);
     }
 
   if (g_cancellable_is_cancelled (cancellable))
@@ -171,7 +187,7 @@ cache_indep_graphics_stack (SrtSystemInfo *system_info,
         _srt_profiling_start ("Enumerating EGL external platforms in thread");
       G_GNUC_UNUSED g_autoptr(SrtObjectList) drivers = NULL;
 
-      drivers = srt_system_info_list_egl_external_platforms (system_info, multiarch_tuples);
+      drivers = srt_system_info_list_egl_external_platforms (system_info, NULL);
     }
 
   if (g_cancellable_is_cancelled (cancellable))
@@ -183,7 +199,7 @@ cache_indep_graphics_stack (SrtSystemInfo *system_info,
         _srt_profiling_start ("Enumerating Vulkan ICDs in thread");
       G_GNUC_UNUSED g_autoptr(SrtObjectList) drivers = NULL;
 
-      drivers = srt_system_info_list_vulkan_icds (system_info, multiarch_tuples);
+      drivers = srt_system_info_list_vulkan_icds (system_info, NULL);
     }
 
   if (g_cancellable_is_cancelled (cancellable))
@@ -212,7 +228,6 @@ enumerate_indep (gpointer data)
 
   cache_indep_graphics_stack (system_info,
                               inputs->runtime_flags,
-                              inputs->indep_tuples,
                               inputs->cancellable);
 
   enumeration_thread_inputs_free (inputs);
