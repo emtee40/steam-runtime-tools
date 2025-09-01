@@ -816,7 +816,7 @@ pv_graphics_provider_choose_mount_point (const char *path_in_current_ns,
 
 GPtrArray *
 pv_graphics_provider_build_array (const char *provider_path,
-                                  SrtMachineType host_machine,
+                                  const SrtKnownArchitecture *host_machine,
                                   PvRuntimeFlags flags,
                                   GError **error)
 {
@@ -857,7 +857,8 @@ pv_graphics_provider_build_array (const char *provider_path,
       /* Also include the real host graphics stack to allow thunking.
        * To avoid enumerating the same DRIs/layers twice, we only do
        * this if the host is not a supported architecture. */
-      if (!pv_supported_architectures_include_machine_type (host_machine))
+      if (host_machine != NULL
+          && !pv_supported_architectures_include_machine_type (host_machine->machine_type))
         {
           /* The trailing slash is needed to allow open(2) to work even if
            * it's using the O_NOFOLLOW flag. */

@@ -27,6 +27,7 @@
 
 #include <steam-runtime-tools/steam-runtime-tools.h>
 
+#include "steam-runtime-tools/architecture-internal.h"
 #include "steam-runtime-tools/resolve-in-sysroot-internal.h"
 
 #include "runtime-flags.h"
@@ -86,6 +87,6 @@ gchar *pv_graphics_provider_choose_mount_point (const char *path_in_current_ns,
                                                 GError **error);
 
 GPtrArray *pv_graphics_provider_build_array (const char *provider_path,
-                                             SrtMachineType host_machine,
+                                             const SrtKnownArchitecture *host_machine,
                                              PvRuntimeFlags flags,
                                              GError **error);

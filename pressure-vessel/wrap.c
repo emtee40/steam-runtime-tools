@@ -102,7 +102,7 @@ main (int argc,
   g_autoptr(GPtrArray) adverb_preload_argv = NULL;
   int result;
   PvAppendPreloadFlags append_preload_flags = PV_APPEND_PRELOAD_FLAGS_NONE;
-  SrtMachineType host_machine = SRT_MACHINE_TYPE_UNKNOWN;
+  const SrtKnownArchitecture *host_machine = NULL;
   SrtLogFlags log_flags;
   PvWrapLogFlags pv_log_flags = PV_WRAP_LOG_FLAGS_NONE;
   SrtSteamCompatFlags compat_flags;
