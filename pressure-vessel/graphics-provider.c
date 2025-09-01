@@ -873,6 +873,11 @@ pv_graphics_provider_build_array (const char *provider_path,
         }
     }
 
+  /* Enumerating the graphics provider's drivers only requires things
+   * we already know, so start this first, and let it run in parallel
+   * with other setup. The results go in the SrtSystemInfo's cache
+   * for future use. */
+  pv_graphics_provider_start_enumeration (graphics_provider, flags, NULL);
   g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
 
   if (flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT)
@@ -897,7 +902,12 @@ pv_graphics_provider_build_array (const char *provider_path,
 
           pv_graphics_provider_add_architecture (graphics_provider,
                                                  g_quark_from_static_string (host_machine->multiarch_tuple));
-
+          /* As with the graphics providers for the runtime's architectures,
+           * we can start enumeration immediately and let it run in
+           * parallel .*/
+          pv_graphics_provider_start_enumeration (graphics_provider,
+                                                  flags,
+                                                  "real-host");
           g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
         }
     }
