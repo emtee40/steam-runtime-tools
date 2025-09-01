@@ -851,7 +851,6 @@ pv_graphics_provider_build_array (const char *provider_path,
 
   g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
 
-#if PV_N_SUPPORTED_ARCHITECTURES_AS_EMULATOR_HOST > 0
   if (flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT)
     {
       /* Also include the real host graphics stack to allow thunking.
@@ -870,18 +869,12 @@ pv_graphics_provider_build_array (const char *provider_path,
           if (graphics_provider == NULL)
             return NULL;
 
-          for (i = 0; i < G_N_ELEMENTS (pv_multiarch_as_emulator_details); i++)
-            {
-              const char *tuple = pv_multiarch_as_emulator_details[i].tuple;
-
-              pv_graphics_provider_add_architecture (graphics_provider,
-                                                     g_quark_from_static_string (tuple));
-            }
+          pv_graphics_provider_add_architecture (graphics_provider,
+                                                 g_quark_from_static_string (host_machine->multiarch_tuple));
 
           g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
         }
     }
-#endif
 
   return g_steal_pointer (&ret);
 }
