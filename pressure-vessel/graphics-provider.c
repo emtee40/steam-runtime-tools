@@ -27,6 +27,10 @@
 #include "enumtypes.h"
 #include "utils.h"
 
+static SrtSystemInfo *pv_graphics_provider_create_system_info (PvGraphicsProvider *self,
+                                                               const GQuark *tuples,
+                                                               gsize n_tuples);
+
 enum {
   PROP_0,
   PROP_FLAGS,
@@ -57,8 +61,7 @@ enumeration_thread_inputs_new (const GQuark *tuples,
 
   self->runtime_flags = runtime_flags;
   self->provider_flags = provider->flags;
-  self->system_info = pv_graphics_provider_create_system_info (provider);
-  _srt_system_info_set_multiarch_quarks (self->system_info, tuples, n_tuples);
+  self->system_info = pv_graphics_provider_create_system_info (provider, tuples, n_tuples);
   self->cancellable = g_object_ref (cancellable);
   return self;
 }
@@ -571,14 +574,18 @@ pv_graphics_provider_new (const char *path_in_current_ns,
 /*
  * Create a new SrtSystemInfo, suitable for use in a separate thread.
  */
-SrtSystemInfo *
-pv_graphics_provider_create_system_info (PvGraphicsProvider *self)
+static SrtSystemInfo *
+pv_graphics_provider_create_system_info (PvGraphicsProvider *self,
+                                         const GQuark *tuples,
+                                         gsize n_tuples)
 {
   g_autoptr(SrtSystemInfo) system_info = NULL;
   SrtCheckFlags flags = SRT_CHECK_FLAGS_SKIP_SLOW_CHECKS
                         | SRT_CHECK_FLAGS_SKIP_EXTRAS;
 
   g_return_val_if_fail (PV_IS_GRAPHICS_PROVIDER (self), NULL);
+  g_return_val_if_fail (tuples != NULL, NULL);
+  g_return_val_if_fail (n_tuples > 0, NULL);
 
   /* If we're an x86_64 copy of pressure-vessel running under
    * FEX emulation, we can't expect to have aarch64-linux-gnu-inspect-library,
@@ -588,6 +595,7 @@ pv_graphics_provider_create_system_info (PvGraphicsProvider *self)
 
   system_info = srt_system_info_new (NULL);
   _srt_system_info_set_sysroot (system_info, self->in_current_ns);
+  _srt_system_info_set_multiarch_quarks (system_info, tuples, n_tuples);
   _srt_system_info_set_check_flags (system_info, flags);
   return g_steal_pointer (&system_info);
 }
@@ -668,6 +676,11 @@ pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
  * or if @tuple is %NULL, pre-cached non-architecture-specific information.
  * This improves performance but should not alter the results.
  *
+ * If @tuple is %NULL, then the returned #SrtSystemInfo will list at least
+ * the same supported architectures as @self, allowing functions like
+ * srt_system_info_list_vulkan_icds() to be used without specifying a
+ * list of multiarch tuples.
+ *
  * The returned object is owned by @self and must not be freed.
  *
  * This function must be called in the main thread.
@@ -686,6 +699,9 @@ pv_graphics_provider_get_system_info (PvGraphicsProvider *self,
 
   if (priv->system_info == NULL)
     {
+      const GQuark *tuples;
+      gsize n;
+
       /* If we already started enumerating Vulkan drivers, etc.,
        * finish doing that now, so that subsequent requests will just
        * read from the cache. Otherwise create a new, blank
@@ -694,7 +710,15 @@ pv_graphics_provider_get_system_info (PvGraphicsProvider *self,
           || priv->indep_thread.system_info != NULL)
         priv->system_info = g_object_ref (enumeration_thread_join (&priv->indep_thread));
       else
-        priv->system_info = pv_graphics_provider_create_system_info (self);
+        priv->system_info = pv_graphics_provider_create_system_info (self,
+                                                                     (const GQuark *) priv->tuples->data,
+                                                                     priv->tuples->len);
+
+      tuples = _srt_system_info_get_multiarch_quarks (priv->system_info, &n);
+      g_return_val_if_fail (n == priv->tuples->len, NULL);
+
+      for (i = 0; i < n; i++)
+        g_return_val_if_fail (tuples[i] == g_array_index (priv->tuples, GQuark, i), NULL);
     }
 
   g_return_val_if_fail (SRT_IS_SYSTEM_INFO (priv->system_info), NULL);

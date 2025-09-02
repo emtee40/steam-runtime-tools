@@ -71,7 +71,6 @@ void pv_graphics_provider_add_architecture (PvGraphicsProvider *self,
 gchar *pv_graphics_provider_search_in_path_and_bin (PvGraphicsProvider *self,
                                                     const gchar *search_paths,
                                                     const gchar *program_name);
-SrtSystemInfo *pv_graphics_provider_create_system_info (PvGraphicsProvider *self);
 
 void pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
                                              PvRuntimeFlags flags,
