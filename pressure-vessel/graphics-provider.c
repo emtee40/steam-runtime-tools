@@ -743,6 +743,18 @@ pv_graphics_provider_get_system_info (PvGraphicsProvider *self,
   return priv->system_info;
 }
 
+const GQuark *
+pv_graphics_provider_get_architectures (PvGraphicsProvider *self,
+                                        gsize *n)
+{
+  PvGraphicsProviderPrivate *priv = pv_graphics_provider_get_instance_private (self);
+
+  if (n != NULL)
+    *n = priv->tuples->len;
+
+  return (const GQuark *) priv->tuples->data;
+}
+
 void
 pv_graphics_provider_add_architecture (PvGraphicsProvider *self,
                                        GQuark tuple)

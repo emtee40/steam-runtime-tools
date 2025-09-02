@@ -66,6 +66,8 @@ PvGraphicsProvider *pv_graphics_provider_new (const char *path_in_current_ns,
                                               PvGraphicsProviderFlags flags,
                                               GError **error);
 
+const GQuark *pv_graphics_provider_get_architectures (PvGraphicsProvider *self,
+                                                      gsize *n);
 void pv_graphics_provider_add_architecture (PvGraphicsProvider *self,
                                             GQuark tuple);
 
