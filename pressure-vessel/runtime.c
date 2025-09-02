@@ -7076,7 +7076,6 @@ pv_append_host_dri_library_paths (PvRuntime *self,
  */
 static GPtrArray *
 pv_enumerate_egl_ext_platforms (SrtSystemInfo *system_info,
-                                const char * const *multiarch_tuples,
                                 const gchar *which_system)
 {
   G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer = NULL;
@@ -7089,7 +7088,7 @@ pv_enumerate_egl_ext_platforms (SrtSystemInfo *system_info,
                                 which_system);
   g_debug ("Enumerating EGL external platforms on %s system...", which_system);
   egl_ext_platforms = srt_system_info_list_egl_external_platforms (system_info,
-                                                                   multiarch_tuples);
+                                                                   NULL);
   egl_ext_platform_details = g_ptr_array_new_full (g_list_length (egl_ext_platforms),
                                                    (GDestroyNotify) G_CALLBACK (icd_details_free));
 
@@ -7123,7 +7122,6 @@ pv_enumerate_egl_ext_platforms (SrtSystemInfo *system_info,
  */
 static GPtrArray *
 pv_enumerate_egl_icds (SrtSystemInfo *system_info,
-                       const char * const *multiarch_tuples,
                        const gchar *which_system)
 {
   G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer = NULL;
@@ -7134,7 +7132,7 @@ pv_enumerate_egl_icds (SrtSystemInfo *system_info,
 
   timer = _srt_profiling_start ("Enumerating EGL ICDs on %s system", which_system);
   g_debug ("Enumerating EGL ICDs on %s system...", which_system);
-  egl_icds = srt_system_info_list_egl_icds (system_info, multiarch_tuples);
+  egl_icds = srt_system_info_list_egl_icds (system_info, NULL);
   egl_icd_details = g_ptr_array_new_full (g_list_length (egl_icds),
                                           (GDestroyNotify) G_CALLBACK (icd_details_free));
 
@@ -7168,7 +7166,6 @@ pv_enumerate_egl_icds (SrtSystemInfo *system_info,
  */
 static GPtrArray *
 pv_enumerate_vulkan_icds (SrtSystemInfo *system_info,
-                          const char * const *multiarch_tuples,
                           const gchar *which_system)
 {
   G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer = NULL;
@@ -7179,8 +7176,7 @@ pv_enumerate_vulkan_icds (SrtSystemInfo *system_info,
 
   timer = _srt_profiling_start ("Enumerating Vulkan ICDs on %s system", which_system);
   g_debug ("Enumerating Vulkan ICDs on %s system...", which_system);
-  vulkan_icds = srt_system_info_list_vulkan_icds (system_info,
-                                                  multiarch_tuples);
+  vulkan_icds = srt_system_info_list_vulkan_icds (system_info, NULL);
   vulkan_icd_details = g_ptr_array_new_full (g_list_length (vulkan_icds),
                                              (GDestroyNotify) G_CALLBACK (icd_details_free));
 
@@ -7470,12 +7466,10 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
                                                              NULL);
 
   provider_stack->egl_icd_details = pv_enumerate_egl_icds (system_info,
-                                                           pv_multiarch_tuples, provider_label);
+                                                           provider_label);
   provider_stack->egl_ext_platform_details = pv_enumerate_egl_ext_platforms (system_info,
-                                                                             pv_multiarch_tuples,
                                                                              provider_label);
   provider_stack->vulkan_icd_details = pv_enumerate_vulkan_icds (system_info,
-                                                                 pv_multiarch_tuples,
                                                                  provider_label);
   if (self->flags & PV_RUNTIME_FLAGS_IMPORT_VULKAN_LAYERS)
     {
@@ -7492,10 +7486,10 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
   if (host_system_info != NULL)
     {
       const gchar *host_label = "host";
-      host_stack->egl_icd_details = pv_enumerate_egl_icds (host_system_info, NULL, host_label);
+      host_stack->egl_icd_details = pv_enumerate_egl_icds (host_system_info, host_label);
       host_stack->egl_ext_platform_details = pv_enumerate_egl_ext_platforms (host_system_info,
-                                                                             NULL, host_label);
-      host_stack->vulkan_icd_details = pv_enumerate_vulkan_icds (host_system_info, NULL, host_label);
+                                                                             host_label);
+      host_stack->vulkan_icd_details = pv_enumerate_vulkan_icds (host_system_info, host_label);
       if (self->flags & PV_RUNTIME_FLAGS_IMPORT_VULKAN_LAYERS)
         {
           pv_enumerate_vulkan_layer_details (host_system_info,
