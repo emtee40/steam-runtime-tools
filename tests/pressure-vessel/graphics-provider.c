@@ -190,6 +190,14 @@ test_graphics_provider_search (Fixture *f,
   g_assert_no_error (error);
   g_assert_nonnull (graphics_provider);
 
+  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+    {
+      const char *tuple = pv_multiarch_tuples[i];
+
+      pv_graphics_provider_add_architecture (graphics_provider,
+                                             g_quark_from_static_string (tuple));
+    }
+
   for (i = 0; i < G_N_ELEMENTS (graphics_provider_test); i++)
     {
       const GraphicsProviderTest *test = &graphics_provider_test[i];

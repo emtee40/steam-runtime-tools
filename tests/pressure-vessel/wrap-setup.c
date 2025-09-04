@@ -198,6 +198,7 @@ fixture_create_runtime (Fixture *f,
   g_autoptr(GPtrArray) graphics_providers = NULL;
   g_autoptr(PvGraphicsProvider) graphics_provider = NULL;
   const char *gfx_in_container;
+  gsize i;
 
   g_assert_null (f->context->runtime);
 
@@ -212,6 +213,15 @@ fixture_create_runtime (Fixture *f,
                                                 &local_error);
   g_assert_no_error (local_error);
   g_assert_nonnull (graphics_provider);
+
+  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+    {
+      const char *tuple = pv_multiarch_tuples[i];
+
+      pv_graphics_provider_add_architecture (graphics_provider,
+                                             g_quark_from_static_string (tuple));
+    }
+
   graphics_providers = g_ptr_array_new_with_free_func (g_object_unref);
   g_ptr_array_add (graphics_providers, g_object_ref (graphics_provider));
 

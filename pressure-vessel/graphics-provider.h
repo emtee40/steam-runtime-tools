@@ -65,6 +65,9 @@ PvGraphicsProvider *pv_graphics_provider_new (const char *path_in_current_ns,
                                               PvGraphicsProviderFlags flags,
                                               GError **error);
 
+void pv_graphics_provider_add_architecture (PvGraphicsProvider *self,
+                                            GQuark tuple);
+
 gchar *pv_graphics_provider_search_in_path_and_bin (PvGraphicsProvider *self,
                                                     const gchar *search_paths,
                                                     const gchar *program_name);
@@ -72,8 +75,6 @@ SrtSystemInfo *pv_graphics_provider_create_system_info (PvGraphicsProvider *self
 
 void pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
                                              PvRuntimeFlags flags,
-                                             const GQuark *tuples,
-                                             gsize n_tuples,
                                              const char *label);
 SrtSystemInfo *pv_graphics_provider_get_system_info (PvGraphicsProvider *self,
                                                      const char *tuple);

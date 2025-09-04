@@ -321,6 +321,7 @@ typedef struct
 {
   GThread *main_thread;
   SrtSystemInfo *system_info;
+  GArray *tuples;
   EnumerationThread *arch_threads;
   EnumerationThread indep_thread;
   gsize n_arch_threads;
@@ -339,6 +340,7 @@ pv_graphics_provider_init (PvGraphicsProvider *self)
   PvGraphicsProviderPrivate *priv = pv_graphics_provider_get_instance_private (self);
 
   priv->main_thread = g_thread_self ();
+  priv->tuples = g_array_new (TRUE, TRUE, sizeof (GQuark));
 }
 
 static void
@@ -435,7 +437,9 @@ static void
 pv_graphics_provider_finalize (GObject *object)
 {
   PvGraphicsProvider *self = PV_GRAPHICS_PROVIDER (object);
+  PvGraphicsProviderPrivate *priv = pv_graphics_provider_get_instance_private (self);
 
+  g_clear_pointer (&priv->tuples, g_array_unref);
   g_free (self->path_in_host_ns);
   g_free (self->path_in_container_ns);
 
@@ -592,8 +596,6 @@ pv_graphics_provider_create_system_info (PvGraphicsProvider *self)
  * pv_graphics_provider_start_enumeration:
  * @self: The graphics provider
  * @flags: Flags affecting the information that will be collected
- * @tuples: Architectures to cover
- * @n_tuples: Number of architectures
  * @label: (nullable): An arbitrary string
  *
  * Start gathering system information in several background threads.
@@ -608,8 +610,6 @@ pv_graphics_provider_create_system_info (PvGraphicsProvider *self)
 void
 pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
                                         PvRuntimeFlags flags,
-                                        const GQuark *tuples,
-                                        gsize n_tuples,
                                         const char *label)
 {
   PvGraphicsProviderPrivate *priv = pv_graphics_provider_get_instance_private (self);
@@ -636,21 +636,21 @@ pv_graphics_provider_start_enumeration (PvGraphicsProvider *self,
       || priv->indep_thread.system_info != NULL)
     return;
 
-  enumeration_thread_start_indep (&priv->indep_thread,
-                                  tuples,
-                                  n_tuples,
-                                  flags,
-                                  self,
-                                  label);
-
-  if (n_tuples > 0)
+  if (priv->tuples->len > 0)
     {
-      priv->n_arch_threads = n_tuples;
-      priv->arch_threads = g_new0 (EnumerationThread, n_tuples);
+      enumeration_thread_start_indep (&priv->indep_thread,
+                                      (const GQuark *) priv->tuples->data,
+                                      priv->tuples->len,
+                                      flags,
+                                      self,
+                                      label);
 
-      for (i = 0; i < n_tuples; i++)
+      priv->n_arch_threads = priv->tuples->len;
+      priv->arch_threads = g_new0 (EnumerationThread, priv->n_arch_threads);
+
+      for (i = 0; i < priv->n_arch_threads; i++)
         enumeration_thread_start_arch (&priv->arch_threads[i],
-                                       tuples[i],
+                                       g_array_index (priv->tuples, GQuark, i),
                                        flags,
                                        self);
     }
@@ -719,6 +719,29 @@ pv_graphics_provider_get_system_info (PvGraphicsProvider *self,
   return priv->system_info;
 }
 
+void
+pv_graphics_provider_add_architecture (PvGraphicsProvider *self,
+                                       GQuark tuple)
+{
+  PvGraphicsProviderPrivate *priv = pv_graphics_provider_get_instance_private (self);
+  gsize i;
+
+  g_return_if_fail (PV_IS_GRAPHICS_PROVIDER (self));
+  g_return_if_fail (priv->arch_threads == NULL);
+  g_return_if_fail (priv->indep_thread.thread == NULL);
+  g_return_if_fail (priv->indep_thread.system_info == NULL);
+
+  for (i = 0; i < priv->tuples->len; i++)
+    {
+      GQuark other = g_array_index (priv->tuples, GQuark, i);
+
+      if (tuple == other)
+        return;
+    }
+
+  g_array_append_val (priv->tuples, tuple);
+}
+
 gchar *
 pv_graphics_provider_choose_mount_point (const char *path_in_current_ns,
                                          const char *specific_tuple,
@@ -776,6 +799,7 @@ pv_graphics_provider_build_array (const char *provider_path,
   g_autoptr(GPtrArray) ret = g_ptr_array_new_with_free_func (g_object_unref);
   g_autoptr(PvGraphicsProvider) graphics_provider = NULL;
   g_autofree gchar *mount_point = NULL;
+  gsize i;
 
   mount_point = pv_graphics_provider_choose_mount_point (provider_path,
                                                          NULL,
@@ -793,8 +817,17 @@ pv_graphics_provider_build_array (const char *provider_path,
   if (graphics_provider == NULL)
     return NULL;
 
+  for (i = 0; i < G_N_ELEMENTS (pv_multiarch_details); i++)
+    {
+      const char *tuple = pv_multiarch_details[i].tuple;
+
+      pv_graphics_provider_add_architecture (graphics_provider,
+                                             g_quark_from_static_string (tuple));
+    }
+
   g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
 
+#if PV_N_SUPPORTED_ARCHITECTURES_AS_EMULATOR_HOST > 0
   if (flags & PV_RUNTIME_FLAGS_INTERPRETER_ROOT)
     {
       /* Also include the real host graphics stack to allow thunking.
@@ -812,9 +845,18 @@ pv_graphics_provider_build_array (const char *provider_path,
           if (graphics_provider == NULL)
             return NULL;
 
+          for (i = 0; i < G_N_ELEMENTS (pv_multiarch_as_emulator_details); i++)
+            {
+              const char *tuple = pv_multiarch_as_emulator_details[i].tuple;
+
+              pv_graphics_provider_add_architecture (graphics_provider,
+                                                     g_quark_from_static_string (tuple));
+            }
+
           g_ptr_array_add (ret, g_steal_pointer (&graphics_provider));
         }
     }
+#endif
 
   return g_steal_pointer (&ret);
 }

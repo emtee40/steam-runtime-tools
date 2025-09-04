@@ -87,9 +87,6 @@
 
 /* Populated in pv_runtime_class_init */
 static GQuark pv_runtime_multiarch_quarks[PV_N_SUPPORTED_ARCHITECTURES];
-#if PV_N_SUPPORTED_ARCHITECTURES_AS_EMULATOR_HOST > 0
-static GQuark pv_runtime_emulator_quarks[PV_N_SUPPORTED_ARCHITECTURES_AS_EMULATOR_HOST];
-#endif
 
 /*
  * PvRuntime:
@@ -1299,15 +1296,11 @@ pv_runtime_initable_init (GInitable *initable,
 
       pv_graphics_provider_start_enumeration (self->provider,
                                               self->flags,
-                                              pv_runtime_multiarch_quarks,
-                                              G_N_ELEMENTS (pv_runtime_multiarch_quarks),
                                               NULL);
 
       if (self->interpreter_host_provider != NULL)
         pv_graphics_provider_start_enumeration (self->interpreter_host_provider,
                                                 self->flags,
-                                                pv_runtime_emulator_quarks,
-                                                G_N_ELEMENTS (pv_runtime_emulator_quarks),
                                                 "real-host");
     }
 
@@ -1667,11 +1660,6 @@ pv_runtime_class_init (PvRuntimeClass *cls)
 
   for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
     pv_runtime_multiarch_quarks[i] = g_quark_from_static_string (pv_multiarch_tuples[i]);
-
-#if PV_N_SUPPORTED_ARCHITECTURES_AS_EMULATOR_HOST > 0
-  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES_AS_EMULATOR_HOST; i++)
-    pv_runtime_emulator_quarks[i] = g_quark_from_static_string (pv_multiarch_as_emulator_tuples[i]);
-#endif
 
   object_class->get_property = pv_runtime_get_property;
   object_class->set_property = pv_runtime_set_property;
