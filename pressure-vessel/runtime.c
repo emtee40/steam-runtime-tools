@@ -626,6 +626,8 @@ typedef struct
   gsize multiarch_index;
   /* Always &pv_multiarch_details[self->multiarch_index] */
   const PvMultiarchDetails *details;
+  /* Always pv_multiarch_details[self->multiarch_index]->tuple */
+  const char *tuple;
   /* Graphics stack provider to use */
   PvGraphicsProvider *provider;
   /* "lib/TUPLE/aliases", so that for example
@@ -646,6 +648,8 @@ typedef struct
   gchar *libdir_in_container;
   /* ABI's interoperable ld.so path, for example /lib64/ld-linux-x86-64.so.2 */
   gchar *ld_so;
+  /* g_quark_from_string (tuple) */
+  GQuark tuple_quark;
 } RuntimeArchitecture;
 
 static PvGraphicsProvider *
@@ -689,8 +693,11 @@ runtime_architecture_init (RuntimeArchitecture *self,
   g_return_val_if_fail (g_strcmp0 (pv_multiarch_tuples[self->multiarch_index],
                                    self->details->tuple) == 0, FALSE);
 
-  tuple_quark = g_quark_from_static_string (self->details->tuple);
+  self->tuple = self->details->tuple;
+  tuple_quark = g_quark_from_static_string (self->tuple);
   g_return_val_if_fail (tuple_quark != 0, FALSE);
+  self->tuple_quark = tuple_quark;
+
   provider = pv_runtime_get_graphics_provider (runtime, tuple_quark);
   g_return_val_if_fail (PV_IS_GRAPHICS_PROVIDER (provider), FALSE);
   self->provider = g_object_ref (provider);
