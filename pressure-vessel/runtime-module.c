@@ -35,7 +35,9 @@ icd_kind_to_string (IcdKind kind)
 }
 
 static IcdDetails *
-icd_details_new (PvGraphicsProvider *provider,
+icd_details_new (const GQuark *archs,
+                 gsize n_archs,
+                 PvGraphicsProvider *provider,
                  gpointer icd)
 {
   IcdDetails *self;
@@ -69,9 +71,18 @@ icd_details_new (PvGraphicsProvider *provider,
   self->provider = g_object_ref (provider);
   self->icd = g_object_ref (icd);
   self->debug_name = name;
+  self->archs = g_array_sized_new (FALSE, TRUE,
+                                   sizeof (PvModulePerArch),
+                                   n_archs);
+  g_array_set_clear_func (self->archs, pv_module_per_arch_clear);
 
-  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
-    pv_module_per_arch_init (&self->archs[i]);
+  for (i = 0; i < n_archs; i++)
+    {
+      PvModulePerArch blank;
+
+      pv_module_per_arch_init (&blank, archs[i]);
+      g_array_append_vals (self->archs, &blank, 1);
+    }
 
   return self;
 }
@@ -93,21 +104,22 @@ icd_details_free (IcdDetails *self)
  * icd_details_fill_array_single_arch:
  * @details_arr: (element-type IcdDetails): The array to populate,
  *  as returned by icd_details_array_sized_new()
+ * @single_arch: Quark representing an architecture
+ * @provider: A graphics stack provider
  * @drivers: (element-type SrtBaseGraphicsModule): The drivers as discovered
  *  by #SrtSystemInfo, which must be DRI, VA-API or VDPAU
- * @multiarch_index: An index into @pv_multiarch_tuples
  *
  * Build an array of #IcdDetails, and fill in the @resolved_library
- * for architecture @multiarch_index only.
+ * for architecture @single_arch only.
  *
  * Returns: (transfer container) (element-type IcdDetails): An array of
  *  representations of the drivers
  */
 void
 icd_details_fill_array_single_arch (GPtrArray *details_arr,
+                                    GQuark single_arch,
                                     PvGraphicsProvider *provider,
-                                    const GList *drivers,
-                                    gsize multiarch_index)
+                                    const GList *drivers)
 {
   const GList *icd_iter;
   gsize j;
@@ -115,8 +127,12 @@ icd_details_fill_array_single_arch (GPtrArray *details_arr,
   for (icd_iter = drivers, j = 0; icd_iter != NULL; icd_iter = icd_iter->next, j++)
     {
       SrtBaseGraphicsModule *module = icd_iter->data;
-      g_autoptr(IcdDetails) details = icd_details_new (provider, module);
-      PvModulePerArch *arch = &details->archs[multiarch_index];
+      g_autoptr(IcdDetails) details = NULL;
+      PvModulePerArch *arch;
+
+      details = icd_details_new (&single_arch, 1, provider, module);
+      arch = icd_details_get_nth_architecture (details, 0);
+      g_assert (arch->tuple == single_arch);
 
       g_assert (SRT_IS_DRI_DRIVER (module)
                 || SRT_IS_VA_API_DRIVER (module)
@@ -140,7 +156,8 @@ icd_details_fill_array_single_arch (GPtrArray *details_arr,
  * @drivers: (element-type SrtBaseJsonGraphicsModule): The drivers as
  *  discovered by #SrtSystemInfo, which must be based on a JSON manifest
  *
- * Build an array of those @drivers that are not in an error state.
+ * Build an array of those @drivers that are not in an error state,
+ * for each architecture supported by @provider.
  *
  * Returns: (transfer container) (element-type IcdDetails): An array of
  *  representations of the drivers
@@ -153,6 +170,10 @@ icd_details_fill_array_json_based (GPtrArray *details_arr,
 {
   gsize i;
   const GList *icd_i;
+  const GQuark *archs;
+  gsize n_archs = 0;
+
+  archs = pv_graphics_provider_get_architectures (provider, &n_archs);
 
   for (icd_i = drivers, i = 0; icd_i != NULL; icd_i = icd_i->next, i++)
     {
@@ -180,7 +201,8 @@ icd_details_fill_array_json_based (GPtrArray *details_arr,
       g_info ("%s #%" G_GSIZE_FORMAT " at %s: %s",
               which, i, path, description);
 
-      g_ptr_array_add (details_arr, icd_details_new (provider, module));
+      g_ptr_array_add (details_arr,
+                       icd_details_new (archs, n_archs, provider, module));
     }
 }
 
@@ -317,6 +339,7 @@ icd_stack_enumerate_openxr_1_runtimes (IcdStack *self,
       g_autoptr(SrtOpenXr1Runtime) rt = NULL;
       g_autoptr(GError) local_error = NULL;
       const char *multiarch_tuple = pv_multiarch_tuples[i];
+      GQuark tuple_quark = g_quark_from_static_string (multiarch_tuple);
       const char *path;
 
       rt = srt_system_info_dup_openxr_1_runtime (system_info, multiarch_tuple);
@@ -339,7 +362,7 @@ icd_stack_enumerate_openxr_1_runtimes (IcdStack *self,
 
       g_hash_table_insert (self->openxr_1_runtime_details,
                            g_strdup (multiarch_tuple),
-                           icd_details_new (provider, rt));
+                           icd_details_new (&tuple_quark, 1, provider, rt));
     }
 }
 

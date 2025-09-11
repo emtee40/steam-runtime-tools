@@ -2263,9 +2263,9 @@ pv_runtime_capture_libraries (PvRuntime *self,
  * to @libdir_patterns that will capture the driver and its dependencies
  * into `${libdir}`.
  *
- * Change `details->archs[multiarch_index].kind` from %ICD_KIND_NONEXISTENT
+ * Change `details->archs[i].kind` from %ICD_KIND_NONEXISTENT
  * to %ICD_KIND_ABSOLUTE, %ICD_KIND_SONAME or %ICD_KIND_NONEXISTENT
- * as appropriate.
+ * as appropriate, where *i* is whatever index corresponds to @arch.
  */
 static gboolean
 bind_icds (PvRuntime *self,
@@ -2280,7 +2280,7 @@ bind_icds (PvRuntime *self,
 {
   static const char options[] = "if-exists:if-same-abi";
   g_autoptr(GHashTable) basename_set = NULL;
-  /* If details_arr[i]->archs[multiarch_index].kind is ICD_KIND_ABSOLUTE,
+  /* If details_arr[i]->archs[i].kind is ICD_KIND_ABSOLUTE,
    * then basenames[i] is the basename of the file; otherwise %NULL. */
   g_autofree const char **basenames = NULL;
   /* If details_arr[i] will not be passed to capsule-capture-libs because
@@ -2291,7 +2291,6 @@ bind_icds (PvRuntime *self,
   g_autofree gsize *captured_instead = NULL;
   g_autofree gchar *subdir_relative_to_overrides = NULL;
   glnx_autofd int subdir_fd = -1;
-  gsize multiarch_index;
   gsize i;
   int digits = pv_count_decimal_digits (n_details);
 
@@ -2302,18 +2301,19 @@ bind_icds (PvRuntime *self,
   g_return_val_if_fail (libdir_patterns != NULL, FALSE);
   g_return_val_if_fail (error == NULL || *error == NULL, FALSE);
 
-  multiarch_index = arch->multiarch_index;
-
   /* Iterate through the drivers to classify them into ABSOLUTE, SONAME
    * or missing. Add the SONAMEs to @patterns. */
   for (i = 0; i < n_details; i++)
     {
       IcdDetails *details = details_arr[i];
-      PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      PvModulePerArch *details_arch;
 
       g_return_val_if_fail (details != NULL, FALSE);
 
-      if (details_arch->resolved_library == NULL)
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+
+      if (details_arch == NULL || details_arch->resolved_library == NULL)
         continue;
 
       g_return_val_if_fail (details_arch->kind == ICD_KIND_NONEXISTENT,
@@ -2324,7 +2324,7 @@ bind_icds (PvRuntime *self,
       g_info ("Capturing %s loadable module #%" G_GSIZE_FORMAT ": %s",
               subdir, i, details->debug_name);
       g_info ("Checking for implementation on %s: %s",
-              arch->details->tuple,
+              arch->tuple,
               details_arch->resolved_library);
 
       if (!g_path_is_absolute (details_arch->resolved_library))
@@ -2378,10 +2378,13 @@ bind_icds (PvRuntime *self,
   for (i = 0; i < n_details && !*use_numbered_subdirs; i++)
     {
       const IcdDetails *details = details_arr[i];
-      const PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      const PvModulePerArch *details_arch;
       const char *base;
 
-      if (details_arch->kind != ICD_KIND_ABSOLUTE)
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+
+      if (details_arch == NULL || details_arch->kind != ICD_KIND_ABSOLUTE)
         continue;
 
       base = glnx_basename (details_arch->resolved_library);
@@ -2432,10 +2435,13 @@ bind_icds (PvRuntime *self,
       for (i = 0; i < n_details; i++)
         {
           const IcdDetails *details = details_arr[i];
-          const PvModulePerArch *details_arch = &details->archs[multiarch_index];
+          const PvModulePerArch *details_arch;
           g_autofree gchar *pattern = NULL;
           struct stat stat_buf;
           glnx_autofd int fd = -1;
+
+          details_arch = icd_details_get_architecture_by_tuple (details,
+                                                                arch->tuple_quark);
 
           if (details_arch->kind != ICD_KIND_ABSOLUTE)
             continue;
@@ -2495,7 +2501,7 @@ bind_icds (PvRuntime *self,
   for (i = 0; i < n_details; i++)
     {
       IcdDetails *details = details_arr[i];
-      PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      PvModulePerArch *details_arch;
       g_autofree gchar *numbered_subdir = NULL;
       g_autofree gchar *dependency_pattern = NULL;
       g_autofree gchar *seq_str = NULL;
@@ -2506,7 +2512,10 @@ bind_icds (PvRuntime *self,
       int dest_fd;
       struct stat stat_buf;
 
-      if (details_arch->kind != ICD_KIND_ABSOLUTE)
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+
+      if (details_arch == NULL || details_arch->kind != ICD_KIND_ABSOLUTE)
         continue;
 
       base = basenames[i];
@@ -2667,8 +2676,14 @@ success:
   for (i = 0; i < n_details; i++)
     {
       const IcdDetails *details = details_arr[i];
-      const PvModulePerArch *details_arch = &details->archs[multiarch_index];
-      const char *type_str = icd_kind_to_string (details_arch->kind);
+      const PvModulePerArch *details_arch;
+      const char *type_str = "(none)";
+
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+
+      if (details_arch != NULL)
+        type_str = icd_kind_to_string (details_arch->kind);
 
       g_info ("Captured %s loadable module #%" G_GSIZE_FORMAT ": %s",
               subdir, i, details->debug_name);
@@ -4719,17 +4734,15 @@ setup_json_manifest (PvRuntime *self,
                             (void *) json_in_provider);
     }
 
-  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+  for (i = 0; i < details->archs->len; i++)
     {
       const PvModulePerArch *details_arch;
       const SrtKnownArchitecture *arch;
       const char *tuple;
       g_autofree gchar *arch_bits = NULL;
 
-      g_assert (i < G_N_ELEMENTS (details->archs));
-      details_arch = &details->archs[i];
-
-      tuple = pv_multiarch_tuples[i];
+      details_arch = icd_details_get_nth_architecture (details, i);
+      tuple = g_quark_to_string (details_arch->tuple);
       arch = _srt_architecture_get_by_tuple (tuple);
 
       /* The architectures supported by pressure-vessel are always a
@@ -4959,7 +4972,6 @@ collect_json_based_drivers (PvRuntime *self,
   gsize j;
   G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) timer =
     _srt_profiling_start ("Collecting %s", description);
-  const gsize multiarch_index = arch->multiarch_index;
 
   g_return_val_if_fail (arch->provider != NULL, FALSE);
   g_return_val_if_fail (details_arr != NULL, FALSE);
@@ -4971,9 +4983,15 @@ collect_json_based_drivers (PvRuntime *self,
   for (j = 0; j < details_arr->len; j++)
     {
       IcdDetails *details = g_ptr_array_index (details_arr, j);
-      PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      PvModulePerArch *details_arch;
       SrtBaseGraphicsModule *base = SRT_BASE_GRAPHICS_MODULE (details->icd);
       const char *resolved_library;
+
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+
+      if (details_arch == NULL)
+        continue; /* ??? */
 
       g_assert (details_arch->resolved_library == NULL);
 
@@ -5088,7 +5106,6 @@ collect_openxr_1_runtime (PvRuntime *self,
   /* We don't have to use multiple directories because there is at most one
    * active runtime per architecture, so filenames cannot collide */
   gboolean use_numbered_subdirs = FALSE;
-  const gsize multiarch_index = arch->multiarch_index;
 
   g_debug ("Collecting %s OpenXR 1 runtime from provider...", arch->tuple);
 
@@ -5100,7 +5117,12 @@ collect_openxr_1_runtime (PvRuntime *self,
 
   g_return_val_if_fail (srt_openxr_1_runtime_check_error (rt, NULL), TRUE);
 
-  details_arch = &details->archs[multiarch_index];
+  details_arch = icd_details_get_architecture_by_tuple (details,
+                                                        arch->tuple_quark);
+
+  if (details_arch == NULL)
+    return TRUE;
+
   details_arch->resolved_library =
     srt_openxr_1_runtime_resolve_library_path (rt);
   g_assert (details_arch->resolved_library != NULL);
@@ -5955,9 +5977,14 @@ collect_one_mesa_drirc (PvRuntime *self,
                         PvRuntimeLibraryData *drirc_data_in_provider)
 {
   g_autofree gchar *symlink = NULL;
-  const gsize multiarch_index = arch->multiarch_index;
-  const PvModulePerArch *details_arch = &details->archs[multiarch_index];
+  const PvModulePerArch *details_arch;
   const char *resolved;
+
+  details_arch = icd_details_get_architecture_by_tuple (details,
+                                                        arch->tuple_quark);
+
+  if (details_arch == NULL)
+    return;
 
   /* This is assumed to be called after collecting ICDs */
   resolved = details_arch->resolved_library;
@@ -6014,10 +6041,15 @@ collect_mesa_drirc (PvRuntime *self,
   for (guint i = 0; i < egl_icd_details->len; i++)
     {
       IcdDetails *details = g_ptr_array_index (egl_icd_details, i);
-      const gsize multiarch_index = arch->multiarch_index;
-      const PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      const PvModulePerArch *details_arch;
       const char *resolved;
       const char *base;
+
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+
+      if (details_arch == NULL)
+        continue;
 
       /* This is assumed to be called after collecting ICDs */
       resolved = details_arch->resolved_library;
@@ -6634,7 +6666,6 @@ collect_vdpau_drivers (PvRuntime *self,
    * so order doesn't matter unless there are name collisions. */
   gboolean use_numbered_subdirs = FALSE;
   gsize j;
-  const gsize multiarch_index = arch->multiarch_index;
 
   g_debug ("Enumerating %s VDPAU ICDs on provider...", arch->tuple);
     {
@@ -6652,9 +6683,9 @@ collect_vdpau_drivers (PvRuntime *self,
   self->any_vdpau_drivers = TRUE;
   details_arr = icd_details_array_sized_new (g_list_length (vdpau_drivers));
   icd_details_fill_array_single_arch (details_arr,
+                                      arch->tuple_quark,
                                       arch->provider,
-                                      vdpau_drivers,
-                                      multiarch_index);
+                                      vdpau_drivers);
 
   /* In practice we won't actually use the sequence number for VDPAU
    * because they can only be located in a single directory,
@@ -6669,7 +6700,12 @@ collect_vdpau_drivers (PvRuntime *self,
   for (j = 0; j < details_arr->len; j++)
     {
       IcdDetails *details = g_ptr_array_index (details_arr, j);
-      const PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      const PvModulePerArch *details_arch;
+
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+      /* It's single-architecture, so this definitely exists */
+      g_assert (details_arch != NULL);
 
       /* Because the path is always absolute, ICD_KIND_SONAME makes
        * no sense */
@@ -6699,7 +6735,6 @@ collect_dri_drivers (PvRuntime *self,
    * so order doesn't matter unless there are name collisions. */
   gboolean use_numbered_subdirs = FALSE;
   gsize j;
-  const gsize multiarch_index = arch->multiarch_index;
 
   g_debug ("Enumerating %s DRI drivers on provider...",
            arch->tuple);
@@ -6726,20 +6761,26 @@ collect_dri_drivers (PvRuntime *self,
   details_arr = icd_details_array_sized_new (g_list_length (dri_drivers)
                                              + g_list_length (va_api_drivers));
   icd_details_fill_array_single_arch (details_arr,
+                                      arch->tuple_quark,
                                       arch->provider,
-                                      dri_drivers,
-                                      multiarch_index);
+                                      dri_drivers);
   icd_details_fill_array_single_arch (details_arr,
+                                      arch->tuple_quark,
                                       arch->provider,
-                                      va_api_drivers,
-                                      multiarch_index);
+                                      va_api_drivers);
   j = 0;
 
   while (j < details_arr->len)
     {
       IcdDetails *details = g_ptr_array_index (details_arr, j);
-      const PvModulePerArch *details_arch = &details->archs[multiarch_index];
-      const char *resolved = details_arch->resolved_library;
+      const PvModulePerArch *details_arch;
+      const char *resolved;
+
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+      /* It's single-architecture, so this definitely exists */
+      g_assert (details_arch != NULL);
+      resolved = details_arch->resolved_library;
 
       if (SRT_IS_VA_API_DRIVER (details->icd)
           && g_str_has_suffix (resolved, "/nvidia_drv_video.so"))
@@ -6766,7 +6807,12 @@ collect_dri_drivers (PvRuntime *self,
   for (j = 0; j < details_arr->len; j++)
     {
       IcdDetails *details = g_ptr_array_index (details_arr, j);
-      const PvModulePerArch *details_arch = &details->archs[multiarch_index];
+      const PvModulePerArch *details_arch;
+
+      details_arch = icd_details_get_architecture_by_tuple (details,
+                                                            arch->tuple_quark);
+      /* It's single-architecture, so this definitely exists */
+      g_assert (details_arch != NULL);
 
       /* Because the path is always absolute, ICD_KIND_SONAME makes
        * no sense */

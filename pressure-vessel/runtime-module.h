@@ -63,22 +63,28 @@ typedef struct
 {
   gchar *resolved_library;
   gchar *path_in_container;
+  GQuark tuple;
   IcdKind kind;
 } PvModulePerArch;
 
 static inline void
-pv_module_per_arch_init (PvModulePerArch *self)
+pv_module_per_arch_init (PvModulePerArch *self,
+                         GQuark tuple)
 {
   self->resolved_library = NULL;
   self->path_in_container = NULL;
+  self->tuple = tuple;
   self->kind = ICD_KIND_NONEXISTENT;
 }
 
 static inline void
-pv_module_per_arch_clear (PvModulePerArch *self)
+pv_module_per_arch_clear (gpointer p)
 {
+  PvModulePerArch *self = p;
+
   g_clear_pointer (&self->resolved_library, g_free);
   g_clear_pointer (&self->path_in_container, g_free);
+  self->tuple = 0;
   self->kind = ICD_KIND_NONEXISTENT;
 }
 
@@ -95,8 +101,7 @@ G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (PvModulePerArch, pv_module_per_arch_clear)
  * @debug_name: Some sort of name for the module, to be used in diagnostic
  *  messages only. Assumed to be owned by @icd.
  * @provider: The graphics stack provider where we found this driver
- * @archs: A per-architecture array of details keyed by the index of
- *  a multiarch tuple in @pv_multiarch_tuples
+ * @archs: (element-type PvDriverPerArch): A per-architecture array of details
  *
  * Details of a driver, Vulkan layer or similar thing discovered in a
  * graphics provider.
@@ -165,10 +170,34 @@ typedef struct
   gpointer icd;
   const char *debug_name;
   PvGraphicsProvider *provider;
-  PvModulePerArch archs[PV_N_SUPPORTED_ARCHITECTURES];
+  GArray *archs;
 } IcdDetails;
 
 void icd_details_free (IcdDetails *self);
+
+static inline PvModulePerArch *
+icd_details_get_nth_architecture (const IcdDetails *self,
+                                  gsize n)
+{
+  return &g_array_index (self->archs, PvModulePerArch, n);
+}
+
+static inline PvModulePerArch *
+icd_details_get_architecture_by_tuple (const IcdDetails *self,
+                                       GQuark tuple)
+{
+  gsize i;
+
+  for (i = 0; i < self->archs->len; i++)
+    {
+      PvModulePerArch *m = icd_details_get_nth_architecture (self, i);
+
+      if (m->tuple == tuple)
+        return m;
+    }
+
+  return NULL;
+}
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (IcdDetails, icd_details_free)
 
@@ -187,9 +216,9 @@ icd_details_array_sized_new (gsize n)
 }
 
 void icd_details_fill_array_single_arch (GPtrArray *details_arr,
+                                         GQuark single_arch,
                                          PvGraphicsProvider *provider,
-                                         const GList *drivers,
-                                         gsize multiarch_index);
+                                         const GList *drivers);
 
 /*
  * IcdStack:
