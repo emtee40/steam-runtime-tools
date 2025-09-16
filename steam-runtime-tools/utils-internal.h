@@ -635,6 +635,80 @@ _srt_string_ends_with (const GString *str,
   return _srt_string_ends_with_len (str, suffix, strlen (suffix));
 }
 
+/*
+ * Destructively remove leading copies of c from s,
+ * like Python s = s.lstrip(c)
+ */
+static inline void
+_srt_string_lstrip (GString *s,
+                    char c)
+{
+  gsize i = 0;
+
+  while (i < s->len && s->str[i] == c)
+    i++;
+
+  /* It's possible (although extremely unlikely!) that the string could
+   * start with more than half our address space filled with c,
+   * which can't be deleted in a single call to g_string_erase() */
+  while (i > 0)
+    {
+      gsize erase = MIN (i, G_MAXSSIZE);    /* 0 < erase <= G_MAXSSIZE */
+
+      g_string_erase (s, 0, (gssize) erase);
+      i -= erase;
+    }
+}
+
+/*
+ * _srt_string_rindex:
+ * @s: A string
+ * @c: A character to look for
+ *
+ * Returns: the last position of @c in @str, or G_MAXSIZE if not found
+ */
+static inline gsize
+_srt_string_rindex (const GString *s,
+                    char c)
+{
+  const char *p;
+
+  if (s->len == 0)
+    return G_MAXSIZE;
+
+  p = memrchr (s->str, c, s->len);
+
+  if (p == NULL)
+    return G_MAXSIZE;
+
+  return p - s->str;
+}
+
+/*
+ * Destructively remove trailing copies of c from s,
+ * like Python s = s.rstrip(c)
+ */
+static inline void
+_srt_string_rstrip (GString *s,
+                    char c)
+{
+  gsize len = s->len;
+
+  while (len > 0 && s->str[len - 1] == c)
+    len--;
+
+  g_string_truncate (s, len);
+}
+
+/*
+ * Return the string content of *sp, freeing *sp and setting *sp to NULL.
+ */
+static inline gchar *
+_srt_string_steal (GString **sp)
+{
+  return g_string_free (g_steal_pointer (sp), FALSE);
+}
+
 gboolean _srt_is_identifier (const char *name);
 
 #define _SRT_RECURSIVE_EXEC_GUARD_ENV "SRT_RECURSIVE_EXEC_GUARD"

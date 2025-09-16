@@ -241,6 +241,18 @@ test_biarch (Fixture *f,
       .index_in_preload_variables = PV_PRELOAD_VARIABLE_INDEX_LD_PRELOAD,
       .abi_index = 1,
     },
+#if defined(__x86_64__) || defined(__i386__)
+    {
+      .name = (char *) "/usr/$LIB/mangohud/libMangoHud_shim.so",
+      .common_suffix = (char *) "mangohud/libMangoHud_shim.so",
+      .per_abi_prefixes = {
+        (char *) "/usr/lib64",
+        (char *) "/usr/lib32",
+      },
+      .index_in_preload_variables = PV_PRELOAD_VARIABLE_INDEX_LD_PRELOAD,
+      .abi_index = PV_UNSPECIFIED_ABI,
+    },
+#endif
   };
   g_autoptr(GError) local_error = NULL;
   g_autoptr(GString) expected = g_string_new ("");
@@ -280,6 +292,21 @@ test_biarch (Fixture *f,
       g_string_append (expected, "/opt/lib1/libpreload.so");
     }
 
+#if defined(__x86_64__) || defined(__i386__)
+  if (f->lib_temp_dirs != NULL)
+    {
+      /* This assumes that each LD_PRELOAD item creates a numbered symlink,
+       * which is an implementation detail but is true right now */
+      g_string_append_printf (expected, ":%s/3/mangohud/libMangoHud_shim.so",
+                              f->lib_temp_dirs->libdl_token_path);
+    }
+  else
+    {
+      g_string_append (expected, ":/usr/lib64/mangohud/libMangoHud_shim.so");
+      g_string_append (expected, ":/usr/lib32/mangohud/libMangoHud_shim.so");
+    }
+#endif
+
   g_assert_cmpstr (f->bwrap->envp[i], ==, expected->str);
   i++;
 
@@ -304,6 +331,34 @@ test_biarch (Fixture *f,
       g_string_append_printf (expected, "/opt/lib%zu/libpreload.so", i);
       g_assert_cmpstr (target, ==, expected->str);
     }
+
+#if defined(__x86_64__) || defined(__i386__)
+  for (i = 0; i < PV_N_SUPPORTED_ARCHITECTURES; i++)
+    {
+      g_autofree gchar *target = NULL;
+
+      if (f->lib_temp_dirs == NULL)
+        continue;
+
+      g_string_assign (path, f->lib_temp_dirs->abi_paths[i]);
+      g_string_append_c (path, G_DIR_SEPARATOR);
+      /* As above this assumes that each LD_PRELOAD item creates a
+       * numbered symlink */
+      g_string_append (path, "3");
+
+      g_test_message ("readlink %s", path->str);
+      target = flatpak_readlink (path->str, &local_error);
+      g_assert_no_error (local_error);
+      g_test_message ("%s -> %s", path->str, target);
+
+      g_string_assign (expected, "");
+      g_string_append_printf (expected,
+                              "/usr/lib%u",
+                              pv_multiarch_details[i].sizeof_pointer * CHAR_BIT);
+      g_assert_cmpstr (target, ==, expected->str);
+    }
+#endif
+
 #else
   /* In practice this is reached on non-x86 */
   g_test_skip ("Biarch libraries not supported on this architecture");
@@ -349,6 +404,37 @@ test_cli (Fixture *f,
       .expected = {
         .name = (char *) "/lib32/libpreload.so",
         .abi_index = 1,
+      },
+    },
+    {
+      .option =
+        "/usr/$LIB/libpreload.so"
+        ":prefix-" SRT_ABI_X86_64 "=/usr/lib64"
+        ":prefix-" SRT_ABI_I386 "=/usr/lib32"
+        ":suffix=libpreload.so",
+      .expected = {
+        .name = (char *) "/usr/$LIB/libpreload.so",
+        .abi_index = PV_UNSPECIFIED_ABI,
+        .per_abi_prefixes = {
+          (char *) "/usr/lib64",
+          (char *) "/usr/lib32",
+        },
+        .common_suffix = (char *) "libpreload.so",
+      },
+    },
+    {
+      .option =
+        "/usr/$LIB/libi386.so"
+        ":prefix-" SRT_ABI_I386 "=/usr/lib"
+        ":suffix=libi386.so",
+      .expected = {
+        .name = (char *) "/usr/$LIB/libi386.so",
+        .abi_index = PV_UNSPECIFIED_ABI,
+        .per_abi_prefixes = {
+          NULL,
+          (char *) "/usr/lib",
+        },
+        .common_suffix = (char *) "libi386.so",
       },
     },
 #endif
@@ -423,12 +509,18 @@ test_cli (Fixture *f,
           g_autofree gchar *serialized = NULL;
           g_auto(PvAdverbPreloadModule) reparsed = PV_ADVERB_PRELOAD_MODULE_INIT;
           gchar *equals;
+          gsize j;
 
           g_assert_no_error (local_error);
           g_assert_true (ret);
           g_assert_cmpstr (actual.name, ==, test->expected.name);
+          g_assert_cmpstr (actual.common_suffix, ==, test->expected.common_suffix);
           g_assert_cmpuint (actual.abi_index, ==, test->expected.abi_index);
           g_assert_cmpuint (actual.index_in_preload_variables, ==, which);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (actual.per_abi_prefixes[j],
+                             ==, test->expected.per_abi_prefixes[j]);
 
           /* Check that it round-trips */
           serialized = pv_adverb_preload_module_to_adverb_cli (&actual);
@@ -445,11 +537,152 @@ test_cli (Fixture *f,
           g_assert_no_error (local_error);
           g_assert_true (ret);
           g_assert_cmpstr (reparsed.name, ==, test->expected.name);
+          g_assert_cmpstr (reparsed.common_suffix, ==, test->expected.common_suffix);
           g_assert_cmpuint (reparsed.abi_index, ==, test->expected.abi_index);
           g_assert_cmpuint (reparsed.index_in_preload_variables, ==, which);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (reparsed.per_abi_prefixes[j],
+                             ==, test->expected.per_abi_prefixes[j]);
         }
     }
 }
+
+#if PV_N_SUPPORTED_ARCHITECTURES >= 2
+typedef struct
+{
+  const char *label;
+  const char *inputs[PV_N_SUPPORTED_ARCHITECTURES];
+  const char *common_suffix;
+  const char *prefixes[PV_N_SUPPORTED_ARCHITECTURES];
+} CommonSuffixTest;
+
+static void
+test_common_suffix (Fixture *f,
+                    gconstpointer context)
+{
+  static const CommonSuffixTest tests[] =
+  {
+    {
+      .label = "nothing",
+      .inputs = {
+        NULL,
+        NULL,
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/one",
+      .inputs = {
+        "/one",
+        NULL,
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/two",
+      .inputs = {
+        NULL,
+        "/two",
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/usr/$LIB/libfoo.so",
+      .inputs = {
+        "/usr/lib/libfoo.so",
+        "/usr/lib32/libfoo.so",
+      },
+      .common_suffix = "libfoo.so",
+      .prefixes = {
+        "/usr/lib",
+        "/usr/lib32",
+      },
+    },
+    {
+      .label = "/usr/$LIB/mangohud/libMangoHud_shim.so",
+      .inputs = {
+        "/usr/lib64/mangohud///libMangoHud_shim.so",
+        "/usr/lib/////mangohud/libMangoHud_shim.so",
+      },
+      .common_suffix = "mangohud/libMangoHud_shim.so",
+      .prefixes = {
+        "/usr/lib64",
+        "/usr/lib",
+      },
+    },
+    {
+      .label = "$PLATFORM",
+      .inputs = {
+        "haswell",
+        "i686",
+      },
+      .common_suffix = NULL,
+    },
+    {
+      .label = "/foo/$PLATFORM.so",
+      .inputs = {
+        "/foo/haswell.so",
+        "/foo/i686.so",
+      },
+      .common_suffix = NULL,
+    },
+  };
+  gsize i;
+
+  for (i = 0; i < G_N_ELEMENTS (tests); i++)
+    {
+      const CommonSuffixTest *test = &tests[i];
+      g_auto(PvAdverbPreloadModule) module = PV_ADVERB_PRELOAD_MODULE_INIT;
+      gboolean ret;
+      gsize j;
+
+      /* doesn't actually matter, as long as it's valid */
+      module.index_in_preload_variables = (i % 2);
+
+      for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+        g_test_message ("input[%zu]: %s", j, test->inputs[j] ?: "(null)");
+
+      ret = pv_adverb_preload_module_find_common_suffix (&module,
+                                                         test->label,
+                                                         (gchar **) test->inputs);
+
+      if (ret)
+        {
+          g_test_message ("-> common suffix: %s", module.common_suffix ?: "(null)");
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_test_message ("   prefix[%zu]: %s", j, module.per_abi_prefixes[j] ?: "(null)");
+        }
+      else
+        {
+          g_test_message ("-> no common suffix");
+        }
+
+      g_assert_cmpstr (module.common_suffix, ==, test->common_suffix);
+
+      if (test->common_suffix != NULL)
+        {
+          g_assert_true (ret);
+          g_assert_cmpstr (module.name, ==, test->label);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (module.per_abi_prefixes[j], ==, test->prefixes[j]);
+
+          g_assert_cmpuint (module.abi_index, ==, PV_UNSPECIFIED_ABI);
+        }
+      else
+        {
+          g_assert_false (ret);
+          g_assert_cmpstr (module.name, ==, NULL);
+
+          for (j = 0; j < PV_N_SUPPORTED_ARCHITECTURES; j++)
+            g_assert_cmpstr (module.per_abi_prefixes[j], ==, NULL);
+
+          g_assert_cmpuint (module.abi_index, ==, PV_UNSPECIFIED_ABI);
+        }
+    }
+}
+#endif
 
 /*
  * There is a special case for gameoverlayrenderer.so:
@@ -847,9 +1080,13 @@ main (int argc,
   add_test ("/gameoverlayrenderer", test_gameoverlayrenderer);
   add_test ("/repetition", test_repetition);
 
-  /* This one isn't affected by whether we have the PvPerArchDirs or not */
+  /* These aren't affected by whether we have the PvPerArchDirs or not */
   g_test_add ("/cli", Fixture, NULL,
               setup, test_cli, teardown);
+#if PV_N_SUPPORTED_ARCHITECTURES >= 2
+  g_test_add ("/common-suffix", Fixture, NULL,
+              setup, test_common_suffix, teardown);
+#endif
 
   return g_test_run ();
 }

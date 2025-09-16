@@ -194,6 +194,7 @@ The optional *TUPLE* is the same as for **--ld-preload**, below.
 <dt>
 
 **--ld-preload** *MODULE*[**:arch=***TUPLE*]
+**--ld-preload** _LABEL_**:suffix=**_SUFFIX_[**:prefix-**_ARCH_**=**_PREFIX]…
 
 </dt><dd>
 
@@ -213,6 +214,29 @@ named `ubuntu12_32` or `ubuntu12_64`, the architecture is automatically
 set to `i386-linux-gnu` or `x86_64-linux-gnu` respectively, if not
 otherwise given. Other special-case behaviour might be added in future
 if required.
+
+If the optional **:suffix=**_SUFFIX_ is given, the *LABEL* is used for
+debugging but otherwise ignored.
+Instead,
+each *PREFIX* is combined with the *SUFFIX* to identify an
+architecture-specific module,
+and architecture-specific symbolic links are created to each *PREFIX*.
+For example,
+if the colon-separated parts of the argument are
+`/usr/$LIB/foo/libpreload.so`,
+`suffix=foo/libpreload.so`,
+`prefix-x86_64-linux-gnu=/run/host/usr/lib64` and
+`prefix-i386-linux-gnu=/run/host/usr/lib32`,
+then they might be combined into a single **LD_PRELOAD** entry of the form
+`/tmp/pressure-vessel-libs-123456/${PLATFORM}/1/foo/libpreload.so`,
+where
+`/tmp/pressure-vessel-libs-123456/i686/1` might be a symbolic link to
+`/run/host/usr/lib32`
+and
+`/tmp/pressure-vessel-libs-123456/haswell/1` might be a symbolic link to
+`/run/host/usr/lib64`.
+This allows `foo/libpreload.so` to load its dependencies by using relative
+paths like `${ORIGIN}/libfoo.so` or `${ORIGIN}/../libfoo.so.1`.
 
 </dd>
 <dt>

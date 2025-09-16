@@ -61,6 +61,7 @@ const PvMultiarchDetails pv_multiarch_details[PV_N_SUPPORTED_ARCHITECTURES] =
     .other_ld_so_cache = { "ld-x86_64-pc-linux-gnu.cache", NULL },
     .platforms = { "xeon_phi", "haswell", "x86_64", NULL },
     .gameoverlayrenderer_dir = "ubuntu12_64",
+    .sizeof_pointer = 8,
   },
   {
     .tuple = "i386-linux-gnu",
@@ -69,6 +70,7 @@ const PvMultiarchDetails pv_multiarch_details[PV_N_SUPPORTED_ARCHITECTURES] =
     .other_ld_so_cache = { "ld-i686-pc-linux-gnu.cache", NULL },
     .platforms = { "i686", "i586", "i486", "i386", NULL },
     .gameoverlayrenderer_dir = "ubuntu12_32",
+    .sizeof_pointer = 4,
   },
 #elif defined(__aarch64__)
   {
@@ -77,11 +79,13 @@ const PvMultiarchDetails pv_multiarch_details[PV_N_SUPPORTED_ARCHITECTURES] =
     .multilib = { "aarch64-unknown-linux-gnueabi/lib", "lib64", NULL },
     .other_ld_so_cache = { "ld-aarch64-unknown-linux-gnueabi.cache", NULL },
     .platforms = { "aarch64", NULL },
+    .sizeof_pointer = 8,
   },
 #elif defined(_SRT_MULTIARCH)
   {
     .tuple = _SRT_MULTIARCH,
     .machine_type = SRT_MACHINE_TYPE_UNKNOWN,
+    .sizeof_pointer = sizeof (void *),
   },
 #else
 #error Architecture not supported by pressure-vessel
@@ -110,6 +114,7 @@ const PvMultiarchDetails pv_multiarch_as_emulator_details[PV_N_SUPPORTED_ARCHITE
     .multilib = { "aarch64-unknown-linux-gnueabi/lib", "lib64", NULL },
     .other_ld_so_cache = { "ld-aarch64-unknown-linux-gnueabi.cache", NULL },
     .platforms = { "aarch64", NULL },
+    .sizeof_pointer = 8,
   },
 #else
   /* No supported architectures as emulator */
@@ -209,4 +214,27 @@ pv_supported_architectures_include_machine_type (SrtMachineType machine)
     }
 
   return FALSE;
+}
+
+/*
+ * @multiarch_tuple: (nullable):
+ *
+ * Returns: The index of @multiarch_tuple in the supported architectures list,
+ *  or %G_MAXSIZE if not found
+ */
+gsize
+pv_supported_architectures_find_tuple (const char *multiarch_tuple)
+{
+  gsize i;
+
+  if (multiarch_tuple != NULL)
+    {
+      for (i = 0; i < G_N_ELEMENTS (pv_multiarch_details); i++)
+        {
+          if (g_str_equal (multiarch_tuple, pv_multiarch_details[i].tuple))
+            return i;
+        }
+    }
+
+  return G_MAXSIZE;
 }

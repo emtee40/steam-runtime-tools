@@ -71,6 +71,9 @@ typedef struct
 
   /* Directory used in Steam for gameoverlayrenderer.so. */
   const char *gameoverlayrenderer_dir;
+
+  /* Size of void *, in bytes */
+  unsigned sizeof_pointer;
 } PvMultiarchDetails;
 
 extern const PvMultiarchDetails pv_multiarch_details[PV_N_SUPPORTED_ARCHITECTURES];
@@ -95,3 +98,4 @@ GPtrArray *pv_multiarch_details_get_libdirs (const PvMultiarchDetails *self,
                                              PvMultiarchLibdirsFlags flags);
 
 gboolean pv_supported_architectures_include_machine_type (SrtMachineType machine);
+gsize pv_supported_architectures_find_tuple (const char *multiarch_tuple);
