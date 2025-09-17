@@ -889,6 +889,12 @@ class Gui:
         run_button.set_can_default(True)
         run_button.connect('clicked', self.run_cb)
         run_button.grab_default()
+
+        if hasattr(Gtk, 'STYLE_CLASS_SUGGESTED_ACTION'):
+            run_button.get_style_context().add_class(
+                Gtk.STYLE_CLASS_SUGGESTED_ACTION,
+            )
+
         buttons_grid.attach(run_button, 1, 0, 1, 1)
 
         self.vbox.pack_end(buttons_grid, False, False, 0)
