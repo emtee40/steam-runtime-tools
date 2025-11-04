@@ -5830,7 +5830,7 @@ collect_graphics_libraries_patterns (PvRuntime *self,
       const char *libdir = g_ptr_array_index (libdirs, i);
 
       g_ptr_array_add (patterns,
-                       g_strdup_printf ("if-exists:path-match:%s/libtxc_dxtn.so", libdir));
+                       g_strdup_printf ("if-exists:if-same-abi:path:%s/libtxc_dxtn.so", libdir));
     }
 }
 
