@@ -2588,45 +2588,6 @@ pv_runtime_get_capsule_capture_libs (PvRuntime *self,
   return g_steal_pointer (&ret);
 }
 
-static gboolean pv_runtime_capture_libraries (PvRuntime *self,
-                                              RuntimeArchitecture *arch,
-                                              const char *destination,
-                                              const char *profiling_message,
-                                              const char * const *patterns,
-                                              gsize n_patterns,
-                                              GError **error);
-
-static gboolean
-collect_s2tc (PvRuntime *self,
-              RuntimeArchitecture *arch,
-              const char *libdir,
-              GError **error)
-{
-  g_autofree gchar *s2tc = g_build_filename (libdir, "libtxc_dxtn.so", NULL);
-  g_autofree gchar *s2tc_in_current_namespace = NULL;
-
-  g_return_val_if_fail (arch->provider != NULL, FALSE);
-
-  s2tc_in_current_namespace = g_build_filename (arch->provider->in_current_ns->path,
-                                                s2tc, NULL);
-
-  if (g_file_test (s2tc_in_current_namespace, G_FILE_TEST_EXISTS))
-    {
-      g_autofree gchar *expr = NULL;
-
-      g_debug ("Collecting s2tc \"%s\" and its dependencies...", s2tc);
-      expr = g_strdup_printf ("path-match:%s", s2tc);
-
-      if (!pv_runtime_capture_libraries (self, arch,
-                                         arch->libdir_relative_to_overrides,
-                                         expr,
-                                         (const char * const *) &expr, 1, error))
-        return FALSE;
-    }
-
-  return TRUE;
-}
-
 /*
  * pv_runtime_capture_libraries:
  * @self: (not nullable): The runtime
@@ -5825,10 +5786,12 @@ collect_graphics_libraries_patterns (PvRuntime *self,
     "tls",
     "vulkan-producer",
   };
+  g_autoptr(GPtrArray) libdirs = NULL;
   gsize i;
   g_autofree gchar *nvidia_version = NULL;
 
   g_return_if_fail (patterns != NULL);
+  g_return_if_fail (arch->provider != NULL);
 
   /* Mesa GLX, etc. */
   g_ptr_array_add (patterns, g_strdup ("gl:"));
@@ -5857,6 +5820,17 @@ collect_graphics_libraries_patterns (PvRuntime *self,
         g_ptr_array_add (patterns,
                          g_strdup_printf ("if-exists:even-if-older:soname:libnvidia-%s.so.%s",
                                           nvidia_private[i], nvidia_version));
+    }
+
+  libdirs = pv_known_architecture_get_libdirs (arch->tuple,
+                                               arch->known_arch,
+                                               PV_MULTIARCH_LIBDIRS_FLAGS_NONE);
+  for (i = 0; i < libdirs->len; i++)
+    {
+      const char *libdir = g_ptr_array_index (libdirs, i);
+
+      g_ptr_array_add (patterns,
+                       g_strdup_printf ("if-exists:if-same-abi:path:%s/libtxc_dxtn.so", libdir));
     }
 }
 
@@ -7634,7 +7608,6 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
 
       if (runtime_architecture_init (arch, self, tuple_quark, &local_error))
         {
-          g_autoptr(GPtrArray) dirs = NULL;
           g_autofree gchar *this_dri_path_in_container = g_build_filename (arch->libdir_in_container,
                                                                            "dri", NULL);
           /* Can either be relative to the sysroot, or absolute */
@@ -7851,18 +7824,6 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
                                                libglx_nvidia,
                                                PV_RUNTIME_DATA_FLAGS_USR_SHARE_FIRST,
                                                &nvidia_data_in_provider);
-
-          dirs = pv_known_architecture_get_libdirs (arch->tuple,
-                                                    arch->known_arch,
-                                                    PV_MULTIARCH_LIBDIRS_FLAGS_NONE);
-
-          for (j = 0; j < dirs->len; j++)
-            {
-              if (!collect_s2tc (self, arch,
-                                 g_ptr_array_index (dirs, j),
-                                 error))
-                return FALSE;
-            }
 
           if (!pv_runtime_create_aliases (self, arch, &local_error))
             {
