@@ -2406,6 +2406,7 @@ _srt_system_info_set_graphics_provider (SrtSystemInfo *self,
       SrtSysroot *root;
 
       forget_graphics_modules (self);
+      forget_libdl (self);
 
       root = _srt_graphics_provider_get_root (provider);
 
@@ -4980,6 +4981,26 @@ srt_system_info_dup_libdl_lib (SrtSystemInfo *self,
   if (self->from_report != NULL)
     return glnx_null_throw (error, "libdl LIB for ABI \"%s\" not included in report",
                             multiarch_tuple);
+
+  if (self->graphics_provider != NULL)
+    {
+      const SrtGraphicsProviderArchitecture *arch;
+      const char *known;
+
+      arch = _srt_graphics_provider_get_architecture (self->graphics_provider,
+                                                      arch_quark);
+
+      if (arch != NULL)
+        {
+          known = _srt_graphics_provider_architecture_get_libdl_lib (arch);
+
+          if (known != NULL)
+            {
+              abi->libdl_lib = g_strdup (known);
+              return g_strdup (abi->libdl_lib);
+            }
+        }
+    }
 
   abi->libdl_lib = _srt_libdl_detect_lib (self->runner,
                                           arch_quark,
