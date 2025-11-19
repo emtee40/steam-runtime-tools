@@ -119,6 +119,8 @@ struct _SrtSystemInfo
   SrtSysroot *sysroot;
   /* Execution environment for helpers */
   SrtSubprocessRunner *runner;
+  /* Graphics provider assumed to provide @sysroot */
+  SrtGraphicsProvider *graphics_provider;
   /* Multiarch tuples that are used for helper executables in cases where it
    * shouldn't matter. The first element is considered the primary multiarch. */
   GArray *multiarch_tuples;
@@ -572,6 +574,7 @@ srt_system_info_dispose (GObject *object)
   g_ptr_array_set_size (self->abis, 0);
   g_clear_object (&self->runner);
   g_clear_object (&self->virtualization_info);
+  g_clear_object (&self->graphics_provider);
   g_clear_object (&self->sysroot);
 
   G_OBJECT_CLASS (srt_system_info_parent_class)->dispose (object);
@@ -1984,6 +1987,25 @@ forget_libraries (SrtSystemInfo *self)
 }
 
 /*
+ * Forget cached libdl information.
+ */
+static void
+forget_libdl (SrtSystemInfo *self)
+{
+  gsize i;
+
+  for (i = 0; i < self->abis->len; i++)
+    {
+      Abi *abi = g_ptr_array_index (self->abis, i);
+
+      g_clear_pointer (&abi->libdl_lib, g_free);
+      g_clear_error (&abi->libdl_lib_error);
+      g_clear_pointer (&abi->libdl_platform, g_free);
+      g_clear_error (&abi->libdl_platform_error);
+    }
+}
+
+/*
  * Forget cached graphics results.
  */
 static void
@@ -2214,6 +2236,7 @@ _srt_system_info_set_subprocess_runner (SrtSystemInfo *self,
   forget_drivers (self);
   forget_graphics_modules (self);
   forget_graphics_results (self);
+  forget_libdl (self);
   forget_libraries (self);
   forget_locales (self);
   forget_pinned_libs (self);
@@ -2292,10 +2315,7 @@ srt_system_info_set_sysroot (SrtSystemInfo *self,
   if (root == NULL)
     root = "/";
 
-  if (g_str_equal (root, "/"))
-    sysroot = _srt_sysroot_new_direct (&local_error);
-  else
-    sysroot = _srt_sysroot_new (root, &local_error);
+  sysroot = _srt_sysroot_new_maybe_direct (root, &local_error);
 
   if (sysroot == NULL)
     g_warning ("Unable to open sysroot %s: %s",
@@ -2361,6 +2381,38 @@ _srt_system_info_set_sysroot (SrtSystemInfo *self,
     }
 
   g_return_if_fail (self->sysroot == sysroot);
+}
+
+/*
+ * _srt_system_info_set_graphics_provider:
+ * @self: The #SrtSystemInfo
+ * @provider: (nullable): The graphics provider
+ *
+ * Use the sysroot from @provider.
+ * Instead of discovering everything from first principles,
+ * optimize by assuming that information provided
+ * in its JSON manifest (if any) is correct.
+ */
+void
+_srt_system_info_set_graphics_provider (SrtSystemInfo *self,
+                                        SrtGraphicsProvider *provider)
+{
+  g_return_if_fail (SRT_IS_SYSTEM_INFO (self));
+  g_return_if_fail (SRT_IS_GRAPHICS_PROVIDER (provider));
+  g_return_if_fail (self->from_report == NULL);
+
+  if (g_set_object (&self->graphics_provider, provider))
+    {
+      SrtSysroot *root;
+
+      forget_graphics_modules (self);
+      forget_libdl (self);
+
+      root = _srt_graphics_provider_get_root (provider);
+
+      if (root != self->sysroot)
+        _srt_system_info_set_sysroot (self, root);
+    }
 }
 
 static void
@@ -3837,6 +3889,7 @@ _srt_system_info_list_graphics_modules (SrtSystemInfo *self,
     {
       abi->graphics_modules[which].modules = _srt_list_graphics_modules (self->sysroot,
                                                                          self->runner,
+                                                                         self->graphics_provider,
                                                                          arch_quark,
                                                                          abi->known_architecture,
                                                                          self->check_flags,
@@ -4928,6 +4981,26 @@ srt_system_info_dup_libdl_lib (SrtSystemInfo *self,
   if (self->from_report != NULL)
     return glnx_null_throw (error, "libdl LIB for ABI \"%s\" not included in report",
                             multiarch_tuple);
+
+  if (self->graphics_provider != NULL)
+    {
+      const SrtGraphicsProviderArchitecture *arch;
+      const char *known;
+
+      arch = _srt_graphics_provider_get_architecture (self->graphics_provider,
+                                                      arch_quark);
+
+      if (arch != NULL)
+        {
+          known = _srt_graphics_provider_architecture_get_libdl_lib (arch);
+
+          if (known != NULL)
+            {
+              abi->libdl_lib = g_strdup (known);
+              return g_strdup (abi->libdl_lib);
+            }
+        }
+    }
 
   abi->libdl_lib = _srt_libdl_detect_lib (self->runner,
                                           arch_quark,

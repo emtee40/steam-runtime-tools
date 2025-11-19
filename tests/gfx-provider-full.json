@@ -1,0 +1,29 @@
+{
+  "graphics_provider_v0": {
+    "root": "./",
+    "va_api": false,
+    "vdpau": true,
+    "hypothetical future member": 42,
+    "architectures": {
+      "x86_64-linux-gnu": {
+        "${LIB}": "lib",
+        "${PLATFORM}": ["haswell", "xeon_phi", "x86_64"],
+        "dri": "/usr/lib/dri",
+        "gconv": "/usr/lib/gconv",
+        "va_api": true,
+        "hypothetical future member": 86.64
+      },
+      "i386-linux-gnu": {
+        "${LIB}": "lib32",
+        "${PLATFORM}": ["i686", "i586", "i486", "i386"],
+        "dri": "/usr/lib32/dri",
+        "gconv": "/usr/lib32/gconv",
+        "vdpau": false,
+        "hypothetical future member": 386
+      }
+    }
+  },
+  "graphics_provider_v1": {
+    "hypothetically": "we could have info for newer versions here"
+  }
+}

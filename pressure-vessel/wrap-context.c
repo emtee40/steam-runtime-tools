@@ -721,6 +721,9 @@ pv_wrap_options_parse_environment (PvWrapOptions *self,
 
   value = g_getenv ("PRESSURE_VESSEL_EMULATOR");
 
+  if (value == NULL)
+    value = g_getenv ("STEAM_COMPAT_EMULATOR");
+
   if (value != NULL)
     {
       g_free (self->emulator_manifest);
@@ -1133,6 +1136,9 @@ pv_wrap_options_parse_environment_after_argv (PvWrapOptions *self,
 
   if (self->graphics_provider == NULL)
     self->graphics_provider = g_strdup (g_getenv ("PRESSURE_VESSEL_GRAPHICS_PROVIDER"));
+
+  if (self->graphics_provider == NULL)
+    self->graphics_provider = g_strdup (g_getenv ("STEAM_COMPAT_GRAPHICS_PROVIDER"));
 
   if (self->graphics_provider == NULL)
     {
