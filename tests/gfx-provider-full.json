@@ -7,6 +7,7 @@
     "architectures": {
       "x86_64-linux-gnu": {
         "${LIB}": "lib",
+        "${PLATFORM}": ["haswell", "xeon_phi", "x86_64"],
         "dri": "/usr/lib/dri",
         "gconv": "/usr/lib/gconv",
         "va_api": true,
@@ -14,6 +15,7 @@
       },
       "i386-linux-gnu": {
         "${LIB}": "lib32",
+        "${PLATFORM}": ["i686", "i586", "i486", "i386"],
         "dri": "/usr/lib32/dri",
         "gconv": "/usr/lib32/gconv",
         "vdpau": false,

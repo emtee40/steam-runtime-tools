@@ -109,6 +109,20 @@ dump_architecture (const SrtGraphicsProviderArchitecture *arch)
     g_test_message ("\t\tlibdl ${LIB}: %s", s);
   else
     g_test_message ("\t\tlibdl ${LIB} unknown");
+
+  strv = _srt_graphics_provider_architecture_get_libdl_platforms (arch);
+
+  if (strv != NULL)
+    {
+      g_test_message ("\t\tlibdl ${PLATFORM}: one of:");
+
+      for (size_t i = 0; strv[i] != NULL; i++)
+        g_test_message ("\t\t\t%s", strv[i]);
+    }
+  else
+    {
+      g_test_message ("\t\tlibdl ${PLATFORM} unknown");
+    }
 }
 
 static void
@@ -158,6 +172,12 @@ assert_arch_equivalent (const SrtGraphicsProviderArchitecture *a,
   g_assert_cmpstr (_srt_graphics_provider_architecture_get_libdl_lib (a),
                    ==,
                    _srt_graphics_provider_architecture_get_libdl_lib (b));
+
+  if (_srt_graphics_provider_architecture_get_libdl_platforms (a) == NULL)
+    g_assert_null (_srt_graphics_provider_architecture_get_libdl_platforms (b));
+  else
+    g_assert_cmpstrv (_srt_graphics_provider_architecture_get_libdl_platforms (a),
+                      _srt_graphics_provider_architecture_get_libdl_platforms (b));
 }
 
 /*
@@ -188,6 +208,7 @@ test_basic (Fixture *f,
       const SrtGraphicsProviderArchitecture *arch_copy;
       size_t n = 0;
       const char *s;
+      const char * const *strv;
       const GQuark *quarks;
       GQuark q;
 
@@ -290,6 +311,8 @@ test_basic (Fixture *f,
       g_assert_cmpstr (s, ==, NULL);
       s = _srt_graphics_provider_architecture_get_libdl_lib (arch);
       g_assert_cmpstr (s, ==, NULL);
+      strv = _srt_graphics_provider_architecture_get_libdl_platforms (arch);
+      g_assert_null (strv);
 
       g_object_get (provider,
                     "architectures", &archs_copy,
@@ -357,6 +380,21 @@ static void
 test_full (Fixture *f,
            gconstpointer context)
 {
+  static const char * const x86_64_platforms[] =
+    {
+      "haswell",
+      "xeon_phi",
+      "x86_64",
+      NULL
+    };
+  static const char * const i386_platforms[] =
+    {
+      "i686",
+      "i586",
+      "i486",
+      "i386",
+      NULL
+    };
   g_autofree char *json = NULL;
   GQuark x86_64_quark, i386_quark;
 
@@ -379,6 +417,7 @@ test_full (Fixture *f,
       size_t x86_64_index = SIZE_MAX;
       size_t i386_index = SIZE_MAX;
       const char *s;
+      const char * const *strv;
       const GQuark *quarks;
       GQuark q;
 
@@ -516,6 +555,8 @@ test_full (Fixture *f,
       g_assert_cmpstr (s, ==, "/usr/lib/gconv");
       s = _srt_graphics_provider_architecture_get_libdl_lib (x86_64);
       g_assert_cmpstr (s, ==, "lib");
+      strv = _srt_graphics_provider_architecture_get_libdl_platforms (x86_64);
+      g_assert_cmpstrv (strv, x86_64_platforms);
 
       i386 = _srt_graphics_provider_get_nth_architecture (provider, i386_index);
       g_assert_true (_srt_graphics_provider_get_architecture (provider, i386_quark)
@@ -531,6 +572,8 @@ test_full (Fixture *f,
       g_assert_cmpstr (s, ==, "/usr/lib32/gconv");
       s = _srt_graphics_provider_architecture_get_libdl_lib (i386);
       g_assert_cmpstr (s, ==, "lib32");
+      strv = _srt_graphics_provider_architecture_get_libdl_platforms (i386);
+      g_assert_cmpstrv (strv, i386_platforms);
 
       g_object_get (provider,
                     "architectures", &archs_copy,
@@ -635,6 +678,30 @@ test_invalid (Fixture *f,
       "  \"architectures\": {\n"
       "    \"i386-linux-gnu\": {\n"
       "      \"${LIB}\": [\"lib32\"]\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-array ${PLATFORM}",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"${PLATFORM}\": \"i686\"\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-value in ${PLATFORM}",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"${PLATFORM}\": [\"i686\", {}]\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-string in ${PLATFORM}",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"${PLATFORM}\": [\"i686\", 386]\n"
       "    }\n"
       "  }\n"
       "}}\n" },

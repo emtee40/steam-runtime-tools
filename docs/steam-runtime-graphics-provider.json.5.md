@@ -142,6 +142,24 @@ the default is to auto-detect it,
 which may incur a startup time cost
 (especially when running under CPU emulation).
 
+### `${PLATFORM}` (array of strings)
+
+If present,
+compatibility tools may assume that `libdl` will expand the dynamic string
+token `${PLATFORM}` to one of the given values on this architecture.
+
+Typical values on `x86_64-linux-gnu` are
+`x86_64`,
+`haswell` or
+`xeon_phi`.
+A typical value on `i386-linux-gnu` is `i686`
+(historically, `i486` or `i586` were also seen).
+
+If not specified,
+the default is to auto-detect it,
+which may incur a startup time cost
+(especially when running under CPU emulation).
+
 ### `dri` (string)
 
 An absolute path (starting with `/`).

@@ -15,6 +15,7 @@ struct _SrtGraphicsProviderArchitecture
   char *dri_path;
   char *gconv_path;
   char *libdl_lib;
+  GStrv libdl_platforms;
   GQuark tuple_quark;
   SrtGraphicsProviderFeatureFlags features;
 };
@@ -24,6 +25,7 @@ struct _SrtGraphicsProviderArchitecture
   .dri_path = NULL, \
   .gconv_path = NULL, \
   .libdl_lib = NULL, \
+  .libdl_platforms = NULL, \
   .tuple_quark = SRT_ARCHITECTURE_QUARK_NONE, \
   .features = SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_NONE, \
 }

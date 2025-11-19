@@ -27,6 +27,7 @@ _srt_graphics_provider_architecture_clear (void *p)
   g_clear_pointer (&self->dri_path, g_free);
   g_clear_pointer (&self->gconv_path, g_free);
   g_clear_pointer (&self->libdl_lib, g_free);
+  g_clear_pointer (&self->libdl_platforms, g_strfreev);
   *self = blank;
 }
 
@@ -38,6 +39,7 @@ arch_copy (SrtGraphicsProviderArchitecture *dest,
   dest->dri_path = g_strdup (src->dri_path);
   dest->gconv_path = g_strdup (src->gconv_path);
   dest->libdl_lib = g_strdup (src->libdl_lib);
+  dest->libdl_platforms = g_strdupv (src->libdl_platforms);
   dest->tuple_quark = src->tuple_quark;
   dest->features = src->features;
 }
@@ -193,6 +195,30 @@ const char *
 _srt_graphics_provider_architecture_get_libdl_lib (const SrtGraphicsProviderArchitecture *self)
 {
   return self->libdl_lib;
+}
+
+/*
+ * _srt_graphics_provider_architecture_get_libdl_platforms:
+ * @self: An architecture
+ *
+ * Return the possible expansions of the libdl dynamic string token
+ * `${PLATFORM}` when using the graphics provider's glibc for this
+ * architecture, or %NULL if unknown.
+ *
+ * The result may be %NULL, but if non-%NULL there is at least one
+ * non-%NULL string in the array.
+ *
+ * The returned array and strings are only valid as long as a reference to
+ * the #SrtGraphicsProvider is held.
+ *
+ * Returns: (array zero-terminated=1) (nullable) (element-type filename): The
+ *  possible expansions of the libdl dynamic string token `${PLATFORM}`,
+ *  or %NULL if unknown
+ */
+const char * const *
+_srt_graphics_provider_architecture_get_libdl_platforms (const SrtGraphicsProviderArchitecture *self)
+{
+  return _srt_const_strv (self->libdl_platforms);
 }
 
 struct _SrtGraphicsProviderClass
