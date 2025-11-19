@@ -26,6 +26,7 @@ _srt_graphics_provider_architecture_clear (void *p)
 
   g_clear_pointer (&self->dri_path, g_free);
   g_clear_pointer (&self->gconv_path, g_free);
+  g_clear_pointer (&self->libdl_lib, g_free);
   *self = blank;
 }
 
@@ -36,6 +37,7 @@ arch_copy (SrtGraphicsProviderArchitecture *dest,
   _srt_graphics_provider_architecture_clear (dest);
   dest->dri_path = g_strdup (src->dri_path);
   dest->gconv_path = g_strdup (src->gconv_path);
+  dest->libdl_lib = g_strdup (src->libdl_lib);
   dest->tuple_quark = src->tuple_quark;
   dest->features = src->features;
 }
@@ -171,6 +173,26 @@ const char *
 _srt_graphics_provider_architecture_get_gconv_path (const SrtGraphicsProviderArchitecture *self)
 {
   return self->gconv_path;
+}
+
+/*
+ * _srt_graphics_provider_architecture_get_libdl_lib:
+ * @self: An architecture
+ *
+ * Return the expected expansion of the libdl dynamic string token `${LIB}`
+ * when using the graphics provider's glibc for this architecture,
+ * or %NULL if unknown.
+ *
+ * The returned string is only valid as long as a reference to
+ * the #SrtGraphicsProvider is held.
+ *
+ * Returns: (type filename): The expected expansion of the libdl
+ *  dynamic string token `${LIB}`, or %NULL if unknown
+ */
+const char *
+_srt_graphics_provider_architecture_get_libdl_lib (const SrtGraphicsProviderArchitecture *self)
+{
+  return self->libdl_lib;
 }
 
 struct _SrtGraphicsProviderClass

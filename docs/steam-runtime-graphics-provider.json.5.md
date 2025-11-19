@@ -125,6 +125,23 @@ The default is `true`.
 
 Known fields in the per-architecture objects are:
 
+### `${LIB}` (string)
+
+If present,
+compatibility tools may assume that `libdl` will expand the dynamic string
+token `${LIB}` to the given value on this architecture.
+
+Typical values are
+`lib`,
+`lib32`,
+`lib64`,
+or `lib/` followed by a [multiarch tuple][multiarch tuples].
+
+If not specified,
+the default is to auto-detect it,
+which may incur a startup time cost
+(especially when running under CPU emulation).
+
 ### `dri` (string)
 
 An absolute path (starting with `/`).

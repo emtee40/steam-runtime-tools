@@ -102,6 +102,13 @@ dump_architecture (const SrtGraphicsProviderArchitecture *arch)
     g_test_message ("\t\tgconv path in sysroot: %s", s);
   else
     g_test_message ("\t\tgconv path unknown");
+
+  s = _srt_graphics_provider_architecture_get_libdl_lib (arch);
+
+  if (s != NULL)
+    g_test_message ("\t\tlibdl ${LIB}: %s", s);
+  else
+    g_test_message ("\t\tlibdl ${LIB} unknown");
 }
 
 static void
@@ -148,6 +155,9 @@ assert_arch_equivalent (const SrtGraphicsProviderArchitecture *a,
   g_assert_cmpstr (_srt_graphics_provider_architecture_get_gconv_path (a),
                    ==,
                    _srt_graphics_provider_architecture_get_gconv_path (b));
+  g_assert_cmpstr (_srt_graphics_provider_architecture_get_libdl_lib (a),
+                   ==,
+                   _srt_graphics_provider_architecture_get_libdl_lib (b));
 }
 
 /*
@@ -277,6 +287,8 @@ test_basic (Fixture *f,
                         ==,
                         SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_DEFAULT);
       s = _srt_graphics_provider_architecture_get_gconv_path (arch);
+      g_assert_cmpstr (s, ==, NULL);
+      s = _srt_graphics_provider_architecture_get_libdl_lib (arch);
       g_assert_cmpstr (s, ==, NULL);
 
       g_object_get (provider,
@@ -502,6 +514,8 @@ test_full (Fixture *f,
                          | SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VDPAU));
       s = _srt_graphics_provider_architecture_get_gconv_path (x86_64);
       g_assert_cmpstr (s, ==, "/usr/lib/gconv");
+      s = _srt_graphics_provider_architecture_get_libdl_lib (x86_64);
+      g_assert_cmpstr (s, ==, "lib");
 
       i386 = _srt_graphics_provider_get_nth_architecture (provider, i386_index);
       g_assert_true (_srt_graphics_provider_get_architecture (provider, i386_quark)
@@ -515,6 +529,8 @@ test_full (Fixture *f,
       g_assert_cmpuint (features, ==, SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_NONE);
       s = _srt_graphics_provider_architecture_get_gconv_path (i386);
       g_assert_cmpstr (s, ==, "/usr/lib32/gconv");
+      s = _srt_graphics_provider_architecture_get_libdl_lib (i386);
+      g_assert_cmpstr (s, ==, "lib32");
 
       g_object_get (provider,
                     "architectures", &archs_copy,
@@ -613,6 +629,14 @@ test_invalid (Fixture *f,
       "{\"graphics_provider_v0\": {\n"
       "  \"architectures\": [\"i386-linux-gnu\"],\n"
       "  \"vdpau\": \"yes\"\n"
+      "}}\n" },
+    { "non-string ${LIB}",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"${LIB}\": [\"lib32\"]\n"
+      "    }\n"
+      "  }\n"
       "}}\n" },
     { "non-string dri",
       "{\"graphics_provider_v0\": {\n"

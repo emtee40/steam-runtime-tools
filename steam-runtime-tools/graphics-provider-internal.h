@@ -53,6 +53,7 @@ SrtGraphicsProviderFeatureFlags _srt_graphics_provider_architecture_get_features
 GQuark _srt_graphics_provider_architecture_get_tuple (const SrtGraphicsProviderArchitecture *self);
 const char *_srt_graphics_provider_architecture_get_dri_path (const SrtGraphicsProviderArchitecture *self);
 const char *_srt_graphics_provider_architecture_get_gconv_path (const SrtGraphicsProviderArchitecture *self);
+const char *_srt_graphics_provider_architecture_get_libdl_lib (const SrtGraphicsProviderArchitecture *self);
 
 SrtGraphicsProvider *_srt_graphics_provider_new_from_manifest (const char *path,
                                                                GError **error);

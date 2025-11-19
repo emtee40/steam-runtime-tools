@@ -200,6 +200,10 @@ foreach_arch_object_cb (JsonObject *archs_object,
 
   object = json_node_get_object (value);
 
+  if (!manifest_copy_optional_string (object, "${LIB}",
+                                      &arch.libdl_lib, data->error))
+    goto fail;
+
   if (!manifest_copy_optional_string (object, "dri",
                                       &arch.dri_path, data->error))
     goto fail;
