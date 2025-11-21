@@ -63,6 +63,14 @@
 # define LD_SO "/lib/ld.so.1"
 #elif defined(__powerpc64__) && __BYTE_ORDER == __LITTLE_ENDIAN
 # define LD_SO "/lib/ld64.so.2"
+#elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64
+# if defined(__riscv_float_abi_double)
+#   define LD_SO "/lib/ld-linux-riscv64-lp64d.so.1"
+# elif defined(__riscv_float_abi_soft)
+#   define LD_SO "/lib/ld-linux-riscv64-lp64.so.1"
+# else
+#   error Unsupported riscv64 ABI: we do not know where ld.so is
+# endif
 #elif defined(__s390x__) || defined(__powerpc64__)
 # define LD_SO "/lib/ld64.so.1"
 // Others not supported here because we don't know which predefined macros
@@ -79,8 +87,6 @@
 // mips NaN2008: as for classic NaN but basename is ld-linux-mipsn8.so.1
 // nios2: /lib/ld-linux-nios2.so.1
 // or1k: /lib/ld-linux-or1k.so.1
-// riscv64 softfloat: /lib/ld-linux-riscv64-lp64.so.1
-// riscv64 hardfloat: /lib/ld-linux-riscv64-lp64d.so.1
 #else
 # error Unsupported architecture: we do not know where ld.so is
 #endif
