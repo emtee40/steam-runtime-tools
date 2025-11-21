@@ -1,12 +1,23 @@
 {
   "graphics_provider_v0": {
     "root": "./",
+    "locales": false,
+    "va_api": false,
+    "vdpau": true,
     "hypothetical future member": 42,
     "architectures": {
       "x86_64-linux-gnu": {
+        "dri": "/usr/lib/dri",
+        "fallback_library_paths": ["/usr/lib", "/usr/lib64"],
+        "gconv": "/usr/lib/gconv",
+        "va_api": true,
         "hypothetical future member": 86.64
       },
       "i386-linux-gnu": {
+        "dri": "/usr/lib32/dri",
+        "fallback_library_paths": ["/usr/lib32"],
+        "gconv": "/usr/lib32/gconv",
+        "vdpau": false,
         "hypothetical future member": 386
       }
     }

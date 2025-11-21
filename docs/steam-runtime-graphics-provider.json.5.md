@@ -52,6 +52,15 @@ the same multiarch tuples,
 and the values are all empty objects,
 `{}`.
 
+### `locales` (boolean)
+
+If `false`,
+compatibility tools may assume that glibc locale data in this graphics
+provider is missing or incomplete,
+and therefore locale data should be taken from elsewhere
+(for example the root directory).
+The default is `true`.
+
 ### `root` (string)
 
 Path to a directory to use as if it was the root filesystem.
@@ -107,9 +116,84 @@ For example,
 the `bin` compatibility symlink should point to `usr/bin`,
 not `/usr/bin`.
 
+### `va_api` (boolean)
+
+If `false`,
+compatibility tools may assume that VA-API is not useful on this system
+and therefore the necessary setup steps for VA-API drivers can be skipped.
+The default is `true`.
+
+### `vdpau` (boolean)
+
+If `false`,
+compatibility tools may assume that VDPAU is not useful on this system
+and therefore the necessary setup steps for VDPAU drivers can be skipped.
+The default is `true`.
+
 ## PER-ARCHITECTURE FIELDS
 
-Currently no per-architecture fields are defined.
+Known fields in the per-architecture objects are:
+
+### `dri` (string)
+
+An absolute path (starting with `/`).
+If present,
+compatibility tools may assume that Mesa DRI drivers in this graphics provider
+are files named `*_dri.so` in the given directory inside the `root`,
+and VA-API drivers are files named `*_drv_video.so` in the same directory.
+
+Relative paths as values for this field are not allowed
+(they are reserved for possible future use).
+
+If not specified,
+the default is to auto-detect it,
+which may incur a startup time cost
+(especially when running under CPU emulation).
+
+### `fallback_library_paths` (array of strings)
+
+If present,
+compatibility tools may assume that glibc will search these paths as a
+last resort if a library cannot be found in `/etc/ld.so.cache`,
+replacing any defaults known to the compatibility tool.
+
+For example,
+32-bit glibc on Arch Linux systems could use `["/usr/lib32"]`.
+
+If not specified,
+compatibility tools should assume a default value such as
+`["/lib", "/usr/lib"]`.
+
+### `gconv` (string)
+
+An absolute path (starting with `/`).
+If present,
+compatibility tools may assume that glibc character set conversion modules
+in this graphics provider are found in the given directory inside the `root`.
+
+Relative paths as values for this field are not allowed
+(they are reserved for possible future use).
+
+If not specified,
+the default is to auto-detect it,
+which may incur a startup time cost
+(especially when running under CPU emulation).
+
+### `locales` (not allowed)
+
+This field cannot be present at the per-architecture level.
+
+### `va_api` (boolean)
+
+If present,
+this overrides the field of the same name in the `emulator_v0` object,
+but only for this architecture.
+
+### `vdpau` (boolean)
+
+If present,
+this overrides the field of the same name in the `emulator_v0` object,
+but only for this architecture.
 
 ## COMPATIBILITY
 
@@ -160,6 +244,7 @@ might look like this:
     {
       "graphics_provider_v0": {
         "root": "./",
+        "locales": false,
         "va_api": false,
         "vdpau": false,
         "architectures": {
@@ -169,6 +254,7 @@ might look like this:
           },
           "i386-linux-gnu": {
             "dri": "/usr/lib32/dri",
+            "fallback_library_paths": ["/usr/lib32"],
             "gconv": "/usr/lib32/gconv"
           }
         }

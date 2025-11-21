@@ -51,12 +51,78 @@ teardown (Fixture *f,
 }
 
 static void
+append_flag (GString *str,
+             const char *addition)
+{
+  if (str->len != 0)
+    g_string_append (str, " | ");
+
+  g_string_append (str, addition);
+}
+
+static void
+dump_feature_flags (const char *indent,
+                    SrtGraphicsProviderFeatureFlags features)
+{
+  g_autoptr(GString) str = g_string_new ("");
+
+  if (features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_LOCALES)
+    append_flag (str, "LOCALES");
+
+  if (features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VA_API)
+    append_flag (str, "VA_API");
+
+  if (features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VDPAU)
+    append_flag (str, "VDPAU");
+
+  if (str->len == 0)
+    g_string_append (str, "NONE");
+
+  g_test_message ("%sfeature flags: %s", indent, str->str);
+}
+
+static void
 dump_architecture (const SrtGraphicsProviderArchitecture *arch)
 {
   GQuark q;
+  const char *s;
+  const char * const *strv;
 
   q = _srt_graphics_provider_architecture_get_tuple (arch);
   g_test_message ("\tarchitecture: %s", g_quark_to_string (q));
+
+  s = _srt_graphics_provider_architecture_get_dri_path (arch);
+
+  if (s != NULL)
+    g_test_message ("\t\tDRI path in sysroot: %s", s);
+  else
+    g_test_message ("\t\tDRI path unknown");
+
+  dump_feature_flags ("\t\t", _srt_graphics_provider_architecture_get_features (arch));
+
+  strv = _srt_graphics_provider_architecture_get_fallback_library_paths (arch);
+
+  if (strv != NULL)
+    {
+      g_test_message ("\t\tFallback library paths in sysroot:");
+
+      for (size_t i = 0; strv[i] != NULL; i++)
+        g_test_message ("\t\t\t%zu. %s", i, strv[i]);
+
+      if (strv[0] == NULL)
+        g_test_message ("\t\t\t(none)");
+    }
+  else
+    {
+      g_test_message ("\t\tFallback library paths in sysroot unknown");
+    }
+
+  s = _srt_graphics_provider_architecture_get_gconv_path (arch);
+
+  if (s != NULL)
+    g_test_message ("\t\tgconv path in sysroot: %s", s);
+  else
+    g_test_message ("\t\tgconv path unknown");
 }
 
 static void
@@ -74,6 +140,8 @@ dump_graphics_provider (SrtGraphicsProvider *provider)
   g_return_if_fail (SRT_IS_SYSROOT (root));
   g_test_message ("\troot: %s", root->path);
 
+  dump_feature_flags ("\t", _srt_graphics_provider_get_features (provider));
+
   _srt_graphics_provider_get_architectures (provider, &n);
 
   for (size_t i = 0; i < n; i++)
@@ -89,9 +157,35 @@ static void
 assert_arch_equivalent (const SrtGraphicsProviderArchitecture *a,
                         const SrtGraphicsProviderArchitecture *b)
 {
+  const char * const *strv_a;
+  const char * const *strv_b;
+
   g_assert_cmpstr (g_quark_to_string (_srt_graphics_provider_architecture_get_tuple (a)),
                    ==,
                    g_quark_to_string (_srt_graphics_provider_architecture_get_tuple (b)));
+  g_assert_cmpstr (_srt_graphics_provider_architecture_get_dri_path (a),
+                   ==,
+                   _srt_graphics_provider_architecture_get_dri_path (b));
+
+  strv_a = _srt_graphics_provider_architecture_get_fallback_library_paths (a);
+  strv_b = _srt_graphics_provider_architecture_get_fallback_library_paths (b);
+
+  if (strv_a == NULL)
+    {
+      g_assert_null (strv_b);
+    }
+  else
+    {
+      g_assert_nonnull (strv_b);
+      g_assert_cmpstrv (strv_a, strv_b);
+    }
+
+  g_assert_cmpuint (_srt_graphics_provider_architecture_get_features (a),
+                    ==,
+                    _srt_graphics_provider_architecture_get_features (b));
+  g_assert_cmpstr (_srt_graphics_provider_architecture_get_gconv_path (a),
+                   ==,
+                   _srt_graphics_provider_architecture_get_gconv_path (b));
 }
 
 /*
@@ -117,6 +211,7 @@ test_basic (Fixture *f,
       g_autoptr(SrtSysroot) root_copy = NULL;
       g_autofree char *manifest_copy = NULL;
       SrtSysroot *root;
+      SrtGraphicsProviderFeatureFlags features;
       const SrtGraphicsProviderArchitecture *arch;
       const SrtGraphicsProviderArchitecture *arch_copy;
       size_t n = 0;
@@ -193,6 +288,11 @@ test_basic (Fixture *f,
       s = _srt_graphics_provider_get_root_path (provider);
       g_assert_cmpstr (s, ==, root->path);
 
+      features = _srt_graphics_provider_get_features (provider);
+      g_assert_cmpuint (features,
+                        ==,
+                        SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_DEFAULT);
+
       quarks = _srt_graphics_provider_get_architectures (provider, &n);
       g_assert_cmpuint (n, ==, 1);
       g_assert_cmpstr (g_quark_to_string (quarks[0]),
@@ -208,13 +308,26 @@ test_basic (Fixture *f,
       q = _srt_graphics_provider_architecture_get_tuple (arch);
       g_assert_cmpstr (g_quark_to_string (q),
                        ==, g_quark_to_string (glados));
+      s = _srt_graphics_provider_architecture_get_dri_path (arch);
+      g_assert_cmpstr (s, ==, NULL);
+      g_assert_null (_srt_graphics_provider_architecture_get_fallback_library_paths (arch));
+      features = _srt_graphics_provider_architecture_get_features (arch);
+      g_assert_cmpuint (features,
+                        ==,
+                        SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_DEFAULT);
+      s = _srt_graphics_provider_architecture_get_gconv_path (arch);
+      g_assert_cmpstr (s, ==, NULL);
 
       g_object_get (provider,
                     "architectures", &archs_copy,
+                    "features", &features,
                     "manifest", &manifest_copy,
                     "root", &root_copy,
                     NULL);
       g_assert_true (root == root_copy);
+      g_assert_cmpuint (features,
+                        ==,
+                        SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_DEFAULT);
       g_assert_cmpstr (_srt_graphics_provider_get_manifest_path (provider),
                        ==, manifest_copy);
 
@@ -271,6 +384,8 @@ static void
 test_full (Fixture *f,
            gconstpointer context)
 {
+  static const char * const x86_64_fallbacks[] = { "/usr/lib", "/usr/lib64", NULL };
+  static const char * const i386_fallbacks[] = { "/usr/lib32", NULL };
   g_autofree char *json = NULL;
   GQuark x86_64_quark, i386_quark;
 
@@ -285,6 +400,7 @@ test_full (Fixture *f,
       g_autoptr(SrtSysroot) root_copy = NULL;
       g_autofree char *manifest_copy = NULL;
       SrtSysroot *root;
+      SrtGraphicsProviderFeatureFlags features;
       const SrtGraphicsProviderArchitecture *arch;
       const SrtGraphicsProviderArchitecture *i386;
       const SrtGraphicsProviderArchitecture *x86_64;
@@ -292,6 +408,7 @@ test_full (Fixture *f,
       size_t x86_64_index = SIZE_MAX;
       size_t i386_index = SIZE_MAX;
       const char *s;
+      const char * const *strv;
       const GQuark *quarks;
       GQuark q;
 
@@ -363,6 +480,10 @@ test_full (Fixture *f,
           case FROM_DIRECTORY:
             /* We didn't actually read the manifest, so we have
              * some defaults. */
+            features = _srt_graphics_provider_get_features (provider);
+            g_assert_cmpuint (features,
+                              ==,
+                              SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_DEFAULT);
 
             /* We told the constructor to assume that only i386 is supported */
             quarks = _srt_graphics_provider_get_architectures (provider, &n);
@@ -380,6 +501,11 @@ test_full (Fixture *f,
           default:
             g_assert_not_reached ();
         }
+
+      features = _srt_graphics_provider_get_features (provider);
+      g_assert_cmpuint (features,
+                        ==,
+                        SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VDPAU);
 
       quarks = _srt_graphics_provider_get_architectures (provider, &n);
       g_assert_cmpuint (n, ==, 2);
@@ -408,19 +534,46 @@ test_full (Fixture *f,
                      == x86_64);
       q = _srt_graphics_provider_architecture_get_tuple (x86_64);
       g_assert_cmpstr (g_quark_to_string (q), ==, SRT_ABI_X86_64);
+      s = _srt_graphics_provider_architecture_get_dri_path (x86_64);
+      g_assert_cmpstr (s, ==, "/usr/lib/dri");
+      strv = _srt_graphics_provider_architecture_get_fallback_library_paths (x86_64);
+      g_assert_nonnull (strv);
+      g_assert_cmpstrv (strv, x86_64_fallbacks);
+      /* In the example file, x86_64 explicitly turns on VA-API */
+      features = _srt_graphics_provider_architecture_get_features (x86_64);
+      g_assert_cmpuint (features,
+                        ==,
+                        (SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VA_API
+                         | SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VDPAU));
+      s = _srt_graphics_provider_architecture_get_gconv_path (x86_64);
+      g_assert_cmpstr (s, ==, "/usr/lib/gconv");
 
       i386 = _srt_graphics_provider_get_nth_architecture (provider, i386_index);
       g_assert_true (_srt_graphics_provider_get_architecture (provider, i386_quark)
                      == i386);
       q = _srt_graphics_provider_architecture_get_tuple (i386);
       g_assert_cmpstr (g_quark_to_string (q), ==, SRT_ABI_I386);
+      s = _srt_graphics_provider_architecture_get_dri_path (i386);
+      g_assert_cmpstr (s, ==, "/usr/lib32/dri");
+      strv = _srt_graphics_provider_architecture_get_fallback_library_paths (i386);
+      g_assert_nonnull (strv);
+      g_assert_cmpstrv (strv, i386_fallbacks);
+      /* In the example file, i386 explicitly turns off VA-API */
+      features = _srt_graphics_provider_architecture_get_features (i386);
+      g_assert_cmpuint (features, ==, SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_NONE);
+      s = _srt_graphics_provider_architecture_get_gconv_path (i386);
+      g_assert_cmpstr (s, ==, "/usr/lib32/gconv");
 
       g_object_get (provider,
                     "architectures", &archs_copy,
+                    "features", &features,
                     "manifest", &manifest_copy,
                     "root", &root_copy,
                     NULL);
       g_assert_true (root == root_copy);
+      g_assert_cmpuint (features,
+                        ==,
+                        SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VDPAU);
       g_assert_cmpstr (_srt_graphics_provider_get_manifest_path (provider),
                        ==, manifest_copy);
 
@@ -498,6 +651,97 @@ test_invalid (Fixture *f,
       "{\"graphics_provider_v0\": {\n"
       "  \"architectures\": [\"i386-linux-gnu\"],\n"
       "  \"root\": \"/nonexistent\"\n"
+      "}}\n" },
+    { "non-boolean locales",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": [\"i386-linux-gnu\"],\n"
+      "  \"locales\": []\n"
+      "}}\n" },
+    { "non-boolean va_api",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": [\"i386-linux-gnu\"],\n"
+      "  \"va_api\": 1\n"
+      "}}\n" },
+    { "non-boolean vdpau",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": [\"i386-linux-gnu\"],\n"
+      "  \"vdpau\": \"yes\"\n"
+      "}}\n" },
+    { "non-string dri",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"dri\": true\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    /* We reserve relative paths for dri modules as maybe meaning
+     * relative to some default location in future, so for now we don't
+     * allow them at all */
+    { "non-absolute dri",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"dri\": \"./dri\"\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-array fallback paths",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"fallback_library_paths\": {}\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-string in fallback paths",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"fallback_library_paths\": [32]\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "colon in fallback paths",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"fallback_library_paths\": [\"/lib:/usr/lib\"]\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-string gconv",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"gconv\": []\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    /* We reserve relative paths for gconv modules, as above */
+    { "non-absolute gconv",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"gconv\": \"lib32/gconv\"\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "locales in architecture doesn't make sense",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"locales\": true\n"
+      "    }\n"
+      "  }\n"
+      "}}\n" },
+    { "non-boolean va_api in architecture",
+      "{\"graphics_provider_v0\": {\n"
+      "  \"architectures\": {\n"
+      "    \"i386-linux-gnu\": {\n"
+      "      \"va_api\": []\n"
+      "    }\n"
+      "  }\n"
       "}}\n" },
   };
   g_auto(GLnxTmpDir) tmpdir = { .initialized = FALSE };

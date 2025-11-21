@@ -74,6 +74,10 @@ typedef struct
  *  are the libraries in its recursive dependency tree.
  * @not_found: (transfer full): private, used internally by the ld-libs
  *  code. Each item is a copy of the name of a missing dependency.
+ * @fallback_paths: (nullable): Fallback search path assumed to be
+ *  hard-coded into glibc, typically `/lib:/usr/lib`, or %NULL to
+ *  use a default. Must have a lifetime longer than the #ld_libs
+ *  (in practice it will be a static string or a member of `argv`).
  * @last_not_found: private, used internally by the ld-libs code.
  *  Number of items in @not_found used.
  * @debug: The debug flags passed to ld_libs_init()
@@ -90,6 +94,7 @@ typedef struct
     const char **exclude;
     dso_needed_t needed[DSO_LIMIT];
     char *not_found[DSO_LIMIT];
+    const char *fallback_paths;
     int last_not_found;
     unsigned long debug;
 } ld_libs;

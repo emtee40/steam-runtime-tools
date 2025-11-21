@@ -644,6 +644,11 @@ typedef struct
   const SrtKnownArchitecture *known_arch;
   /* Graphics stack provider to use */
   PvGraphicsProvider *provider;
+  /* Details from provider manifest */
+  SrtGraphicsProvider *provider_details;
+  /* Per-architecture details from provider manifest.
+   * Owned by @provider_details */
+  const SrtGraphicsProviderArchitecture *provider_arch_details;
   /* Graphics stack provider's SrtSystemInfo for this architecture */
   SrtSystemInfo *system_info;
   /* Graphics stack provider's SrtSystemInfo's subprocess runner */
@@ -666,6 +671,7 @@ typedef struct
   gchar *ld_so;
   /* Architecture tuple as a quark */
   GQuark tuple_quark;
+  SrtGraphicsProviderFeatureFlags provider_features;
 } RuntimeArchitecture;
 
 static PvGraphicsProvider *
@@ -692,12 +698,43 @@ pv_runtime_get_graphics_provider (PvRuntime *self,
 }
 
 static gboolean
+runtime_architecture_detect_ld_so (RuntimeArchitecture *self,
+                                   GError **error)
+{
+  g_autoptr(GPtrArray) argv = NULL;
+
+  g_return_val_if_fail (self->ld_so == NULL, TRUE);
+
+  argv = g_ptr_array_sized_new (self->capsule_capture_libs->len + 2);
+
+  for (size_t i = 0; i < self->capsule_capture_libs->len; i++)
+    g_ptr_array_add (argv, g_ptr_array_index (self->capsule_capture_libs, i));
+
+  g_ptr_array_add (argv, (char *) "--print-ld.so");
+  g_ptr_array_add (argv, NULL);
+
+  /* This has the side-effect of testing whether we can run binaries
+   * for this architecture on the current environment. We
+   * assume that this is the same as whether we can run them
+   * on the host, if different. */
+  pv_run_sync (self->runner, self->tuple_quark,
+               (const char * const *) argv->pdata,
+               NULL, &self->ld_so, error);
+
+  if (self->ld_so == NULL)
+    return glnx_prefix_error (error,
+                              "Cannot determine ld.so for %s",
+                              self->tuple);
+
+  return TRUE;
+}
+
+static gboolean
 runtime_architecture_init (RuntimeArchitecture *self,
                            PvRuntime *runtime,
                            GQuark tuple,
                            GError **error)
 {
-  g_autoptr(GPtrArray) argv = NULL;
   SrtSystemInfo *arch_system_info;
   SrtSubprocessRunner *runner;
   PvGraphicsProvider *provider;
@@ -712,6 +749,11 @@ runtime_architecture_init (RuntimeArchitecture *self,
   provider = pv_runtime_get_graphics_provider (runtime, self->tuple_quark);
   g_return_val_if_fail (PV_IS_GRAPHICS_PROVIDER (provider), FALSE);
   self->provider = g_object_ref (provider);
+
+  self->provider_details = g_object_ref (provider->details);
+  self->provider_arch_details = _srt_graphics_provider_get_architecture (self->provider_details,
+                                                                         tuple);
+  self->provider_features = _srt_graphics_provider_architecture_get_features (self->provider_arch_details);
 
   arch_system_info = pv_graphics_provider_get_system_info (self->provider,
                                                            self->tuple_quark);
@@ -740,27 +782,51 @@ runtime_architecture_init (RuntimeArchitecture *self,
   self->aliases_relative_to_overrides = g_strdup_printf ("lib/%s/aliases",
                                                          self->tuple);
 
-  argv = g_ptr_array_sized_new (self->capsule_capture_libs->len + 2);
+  if (self->known_arch == NULL
+      || self->known_arch->interoperable_runtime_linker == NULL)
+    {
+      /* This is unlikely: we wouldn't do official binary builds of
+       * capsule-capture-libs for an architecture we know nothing about.
+       * But maybe someone built it unofficially? */
+      g_info ("ld.so(8) for %s not known, attempting to auto-detect",
+              self->tuple);
 
-  for (size_t i = 0; i < self->capsule_capture_libs->len; i++)
-    g_ptr_array_add (argv, g_ptr_array_index (self->capsule_capture_libs, i));
+      if (!runtime_architecture_detect_ld_so (self, error))
+        return FALSE;
+    }
+  else if (_srt_graphics_provider_get_manifest_path (self->provider_details) == NULL)
+    {
+      /* This is the typical case on x86: there is no specific graphics
+       * provider (or it was specified as a directory, without metadata)
+       * so the graphics provider's architectures are merely a best guess,
+       * and we don't actually know whether we can run this architecture's
+       * executables. For example, a pure x86_64 system might not be able
+       * to run i386-linux-gnu-capsule-capture-libs. In this case we
+       * make runtime_architecture_init() fail, which is not fatal,
+       * so our caller will skip this architecture with a warning:
+       * a container that can only run x86_64 code is better than nothing.
+       * Run capsule-capture-libs --print-ld-so for its side-effect of
+       * determining whether we can run this architecture at all. */
+      g_debug ("Checking whether we can run architecture %s...", self->tuple);
 
-  g_ptr_array_add (argv, (char *) "--print-ld.so");
-  g_ptr_array_add (argv, NULL);
+      if (!runtime_architecture_detect_ld_so (self, error))
+        return FALSE;
+    }
+  else
+    {
+      /* If we've explicitly been told to use a specific graphics provider
+       * in the form of a JSON manifest, we can save some time by not
+       * checking whether we can actually run this architecture.
+       * If we can't, that's a configuration error by whoever supplied the
+       * graphics provider, so it's OK that subsequent calls to
+       * capsule-capture-libs will fail. */
+      g_debug ("Graphics provider lists %s in its manifest, "
+               "assuming we can run its executables",
+               self->tuple);
+      self->ld_so = g_strdup (self->known_arch->interoperable_runtime_linker);
+    }
 
-  /* This has the side-effect of testing whether we can run binaries
-   * for this architecture on the current environment. We
-   * assume that this is the same as whether we can run them
-   * on the host, if different. */
-  pv_run_sync (runner, tuple,
-               (const char * const *) argv->pdata,
-               NULL, &self->ld_so, error);
-
-  if (self->ld_so == NULL)
-    return glnx_prefix_error (error,
-                              "Cannot determine ld.so for %s",
-                              self->tuple);
-
+  g_return_val_if_fail (self->ld_so != NULL, FALSE);
   return TRUE;
 }
 
@@ -784,6 +850,7 @@ runtime_architecture_clear (RuntimeArchitecture *self)
   self->tuple = NULL;
   self->tuple_quark = SRT_ARCHITECTURE_QUARK_NONE;
   g_clear_object (&self->provider);
+  g_clear_object (&self->provider_details);
   g_clear_object (&self->system_info);
   g_clear_object (&self->runner);
   g_clear_pointer (&self->capsule_capture_libs, g_ptr_array_unref);
@@ -2443,6 +2510,7 @@ pv_runtime_get_capsule_capture_libs (PvRuntime *self,
   g_autofree gchar *remap_lib = NULL;
   g_autoptr(FlatpakBwrap) ret = NULL;
   glnx_autofd int runtime_files_fd = -1;
+  const char * const *fallbacks;
 
   g_return_val_if_fail (arch->provider != NULL, NULL);
   g_return_val_if_fail (error == NULL || *error == NULL, NULL);
@@ -2504,6 +2572,16 @@ pv_runtime_get_capsule_capture_libs (PvRuntime *self,
 
   if (_srt_util_get_log_flags () & SRT_LOG_FLAGS_LEVEL)
     flatpak_bwrap_add_arg (ret, "--level-prefix");
+
+  fallbacks =
+    _srt_graphics_provider_architecture_get_fallback_library_paths (
+        arch->provider_arch_details);
+
+  if (fallbacks != NULL)
+    {
+      flatpak_bwrap_add_arg (ret, "--fallback-paths");
+      flatpak_bwrap_take_arg (ret, g_strjoinv (":", (char **) fallbacks));
+    }
 
   flatpak_bwrap_add_args (ret,
                           "--remap-link-prefix", remap_app,
@@ -4120,6 +4198,7 @@ typedef enum
   TAKE_FROM_PROVIDER_FLAGS_COPY_FALLBACK = (1 << 3),
   TAKE_FROM_PROVIDER_FLAGS_IF_REGULAR = (1 << 4),
   TAKE_FROM_PROVIDER_FLAGS_REALPATH = (1 << 5),
+  TAKE_FROM_PROVIDER_FLAGS_LOCALES = (1 << 6),
   TAKE_FROM_PROVIDER_FLAGS_NONE = 0
 } TakeFromProviderFlags;
 
@@ -4167,6 +4246,18 @@ pv_runtime_take_from_provider (PvRuntime *self,
 
   g_return_val_if_fail (__builtin_popcount (flags & TAKE_FROM_PROVIDER_TESTS) <= 1,
                         FALSE);
+
+  if (flags & TAKE_FROM_PROVIDER_FLAGS_LOCALES)
+    {
+      SrtGraphicsProviderFeatureFlags features =
+        _srt_graphics_provider_get_features (provider->details);
+
+      /* pv_runtime_take_any_from_provider should have prevented this */
+      if (!(features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_LOCALES))
+        g_critical ("Should not be taking %s from %s",
+                    source_in_provider,
+                    _srt_graphics_provider_describe (provider->details));
+    }
 
   if (flags & TAKE_FROM_PROVIDER_FLAGS_IF_DIR)
     resolve_flags |= SRT_RESOLVE_FLAGS_MUST_BE_DIRECTORY;
@@ -4503,6 +4594,19 @@ pv_runtime_take_any_from_provider (PvRuntime *self,
 
       if (provider->flags & PV_GRAPHICS_PROVIDER_FLAGS_INTERPRETER_HOST)
         continue;
+
+      if (flags & TAKE_FROM_PROVIDER_FLAGS_LOCALES)
+        {
+          SrtGraphicsProviderFeatureFlags features =
+            _srt_graphics_provider_get_features (provider->details);
+
+          if (!(features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_LOCALES))
+            {
+              g_debug ("Not considering %s for locales",
+                       _srt_graphics_provider_describe (provider->details));
+              continue;
+            }
+        }
 
       for (source_index = 0;
            sources_in_provider[source_index] != NULL;
@@ -6006,6 +6110,7 @@ pv_runtime_collect_libc_family (PvRuntime *self,
   g_autoptr(GError) local_error = NULL;
   g_autofree char *libc_target = NULL;
   g_autofree char *libdl_lib = NULL;
+  const char *gconv_path;
 
   g_return_val_if_fail (arch->provider != NULL, FALSE);
   g_return_val_if_fail (bwrap != NULL || self->mutable_sysroot != NULL, FALSE);
@@ -6014,6 +6119,34 @@ pv_runtime_collect_libc_family (PvRuntime *self,
                                             ld_so_in_runtime,
                                             bwrap, error))
     return FALSE;
+
+  gconv_path =
+    _srt_graphics_provider_architecture_get_gconv_path (arch->provider_arch_details);
+
+  if (gconv_path != NULL)
+    {
+      /* The graphics provider directly told us what directory to use,
+       * so we don't need to spend time figuring it out automatically. */
+
+      /* In practice this always starts with a slash, but
+       * pv_runtime_library_data_try() wants paths with no slash */
+      if (G_LIKELY (gconv_path[0] == '/'))
+        gconv_path++;
+
+      if (!pv_runtime_library_data_try (gconv_in_provider,
+                                        gconv_path,
+                                        arch->provider,
+                                        "graphics provider manifest",
+                                        _srt_graphics_provider_describe (arch->provider_details),
+                                        NULL))
+        g_warning ("Graphics provider %s declared gconv directory %s "
+                   "but it was not found",
+                   _srt_graphics_provider_describe (arch->provider_details),
+                   gconv_path);
+
+      /* Don't second-guess what we were told, even if it was wrong */
+      return TRUE;
+    }
 
   libdl_lib = srt_system_info_dup_libdl_lib (arch->system_info,
                                              arch->tuple,
@@ -6965,13 +7098,15 @@ pv_runtime_finish_libc_family (PvRuntime *self,
 
       if (!pv_runtime_take_any_from_provider (self, bwrap, lib_locale_path,
                                               "/usr/lib/locale",
-                                              TAKE_FROM_PROVIDER_FLAGS_IF_DIR,
+                                              (TAKE_FROM_PROVIDER_FLAGS_IF_DIR
+                                               | TAKE_FROM_PROVIDER_FLAGS_LOCALES),
                                               error))
         return FALSE;
 
       if (!pv_runtime_take_any_from_provider (self, bwrap, share_i18n_path,
                                               "/usr/share/i18n",
-                                              TAKE_FROM_PROVIDER_FLAGS_IF_EXISTS,
+                                              (TAKE_FROM_PROVIDER_FLAGS_IF_EXISTS
+                                               | TAKE_FROM_PROVIDER_FLAGS_LOCALES),
                                               error))
         return FALSE;
 
@@ -7295,11 +7430,12 @@ collect_dri_drivers (PvRuntime *self,
                                                       SRT_DRIVER_FLAGS_NONE);
     }
 
-  g_debug ("Enumerating %s VA-API drivers on provider...", arch->tuple);
+  if (arch->provider_features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VA_API)
     {
       G_GNUC_UNUSED g_autoptr(SrtProfilingTimer) enum_timer =
         _srt_profiling_start ("Enumerating VA-API drivers");
 
+      g_debug ("Enumerating %s VA-API drivers on provider...", arch->tuple);
       va_api_drivers = srt_system_info_list_va_api_drivers (arch->system_info,
                                                             arch->tuple,
                                                             SRT_DRIVER_FLAGS_NONE);
@@ -7687,8 +7823,11 @@ pv_runtime_use_provider_graphics_stack (PvRuntime *self,
                                             patterns, error))
             return FALSE;
 
-          if (!collect_vdpau_drivers (self, arch, patterns, error))
-            return FALSE;
+          if (arch->provider_features & SRT_GRAPHICS_PROVIDER_FEATURE_FLAGS_VDPAU)
+            {
+              if (!collect_vdpau_drivers (self, arch, patterns, error))
+                return FALSE;
+            }
 
           if (!collect_dri_drivers (self, arch, patterns, dri_path, error))
             return FALSE;
