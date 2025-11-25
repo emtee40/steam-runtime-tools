@@ -33,6 +33,10 @@
 #include "utils.h"
 #include "ld-libs.h"
 
+/* The last-resort search path hard-coded into glibc.
+ * This may be overridden at runtime if we have system-specific information:
+ * for example, Arch Linux 32-bit glibc searches /usr/lib32. */
+#define FALLBACK_PATHS "/lib:/usr/lib"
 
 struct dso_cache_search
 {
@@ -546,8 +550,9 @@ dso_find (const char *name, ld_libs *ldlibs, int i, const char *runpaths, int *c
 {
     int found = 0;
     const char *ldpath = NULL;
-    const char *non_ldlp_paths;
+    const char *non_ldlp_message;
     int absolute = (name && (name[0] == '/'));
+    const char *fallback_paths = ldlibs->fallback_paths ?: FALLBACK_PATHS;
 
     // 'name' is an absolute path, or relative to CWD:
     // we may to need to do some path manipulation
@@ -646,19 +651,19 @@ dso_find (const char *name, ld_libs *ldlibs, int i, const char *runpaths, int *c
     if( (found = search_ldcache( name, ldlibs, i )) )
         return found;
 
-    if( (found = search_ldpath( name, "/lib:/usr/lib", ldlibs, i )) )
+    if( (found = search_ldpath( name, fallback_paths, ldlibs, i )) )
         return found;
 
-    non_ldlp_paths = "ld.so.cache, DT_RUNPATH or fallback /lib:/usr/lib";
+    non_ldlp_message = "ld.so.cache, DT_RUNPATH or fallback ";
 
     if (ldpath)
         _capsule_set_error( code, message, ENOENT,
-                            "Could not find \"%s\" in LD_LIBRARY_PATH \"%s\", %s",
-                            name, ldpath, non_ldlp_paths );
+                            "Could not find \"%s\" in LD_LIBRARY_PATH \"%s\", %s%s",
+                            name, ldpath, non_ldlp_message, fallback_paths );
     else
         _capsule_set_error( code, message, ENOENT,
-                            "Could not find \"%s\" in LD_LIBRARY_PATH (unset), %s",
-                            name, non_ldlp_paths );
+                            "Could not find \"%s\" in LD_LIBRARY_PATH (unset), %s%s",
+                            name, non_ldlp_message, fallback_paths );
 
     return 0;
 }

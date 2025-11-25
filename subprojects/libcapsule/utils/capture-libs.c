@@ -63,6 +63,14 @@
 # define LD_SO "/lib/ld.so.1"
 #elif defined(__powerpc64__) && __BYTE_ORDER == __LITTLE_ENDIAN
 # define LD_SO "/lib/ld64.so.2"
+#elif defined(__riscv) && defined(__riscv_xlen) && __riscv_xlen == 64
+# if defined(__riscv_float_abi_double)
+#   define LD_SO "/lib/ld-linux-riscv64-lp64d.so.1"
+# elif defined(__riscv_float_abi_soft)
+#   define LD_SO "/lib/ld-linux-riscv64-lp64.so.1"
+# else
+#   error Unsupported riscv64 ABI: we do not know where ld.so is
+# endif
 #elif defined(__s390x__) || defined(__powerpc64__)
 # define LD_SO "/lib/ld64.so.1"
 // Others not supported here because we don't know which predefined macros
@@ -79,8 +87,6 @@
 // mips NaN2008: as for classic NaN but basename is ld-linux-mipsn8.so.1
 // nios2: /lib/ld-linux-nios2.so.1
 // or1k: /lib/ld-linux-or1k.so.1
-// riscv64 softfloat: /lib/ld-linux-riscv64-lp64.so.1
-// riscv64 hardfloat: /lib/ld-linux-riscv64-lp64d.so.1
 #else
 # error Unsupported architecture: we do not know where ld.so is
 #endif
@@ -111,6 +117,7 @@ enum
   OPTION_COMPARE_BY,
   OPTION_CONTAINER,
   OPTION_DEST,
+  OPTION_FALLBACK_PATHS,
   OPTION_LEVEL_PREFIX,
   OPTION_LIBRARY_KNOWLEDGE,
   OPTION_LINK_TARGET,
@@ -140,6 +147,7 @@ static struct option long_options[] =
     { "compare-by", required_argument, NULL, OPTION_COMPARE_BY },
     { "container", required_argument, NULL, OPTION_CONTAINER },
     { "dest", required_argument, NULL, OPTION_DEST },
+    { "fallback-paths", required_argument, NULL, OPTION_FALLBACK_PATHS },
     { "help", no_argument, NULL, 'h' },
     { "level-prefix", no_argument, NULL, OPTION_LEVEL_PREFIX },
     { "library-knowledge", required_argument, NULL, OPTION_LIBRARY_KNOWLEDGE },
@@ -360,18 +368,22 @@ maybe_warn( capture_flags flags, const char *fmt, ... )
 typedef struct
 {
     capture_flags flags;
+    const char *fallback_paths;
     library_cmp_function *comparators;
     library_knowledge knowledge;
 } capture_options;
 
 static bool
 init_with_target( ld_libs *ldlibs, const char *tree, const char *target,
+                  const char *fallback_paths,
                   int *code, char **message )
 {
     if( !ld_libs_init( ldlibs, NULL, tree, debug_flags, code, message ) )
     {
         goto fail;
     }
+
+    ldlibs->fallback_paths = fallback_paths;
 
     if( !ld_libs_load_cache( ldlibs, code, message ) )
     {
@@ -428,6 +440,7 @@ capture_one( const char *soname, const capture_options *options,
     _capsule_autofree char *local_message = NULL;
 
     if( !init_with_target( provider, option_provider, soname,
+                           options->fallback_paths,
                            &local_code, &local_message ) )
     {
         if( ( options->flags & CAPTURE_FLAG_IF_EXISTS ) && local_code == ENOENT )
@@ -622,6 +635,7 @@ capture_one( const char *soname, const capture_options *options,
 
             if( init_with_target( container, option_container,
                                   needed_name,
+                                  options->fallback_paths,
                                   &local_code, &local_message ) )
             {
                 const char *needed_path_in_container = container->needed[0].path;
@@ -1338,6 +1352,7 @@ main (int argc, char **argv)
 {
     capture_options options = {
         .comparators = NULL,
+        .fallback_paths = NULL,
         .flags = (CAPTURE_FLAG_LIBRARY_ITSELF |
                   CAPTURE_FLAG_DEPENDENCIES ),
         .knowledge = LIBRARY_KNOWLEDGE_INIT,
@@ -1381,6 +1396,13 @@ main (int argc, char **argv)
 
             case OPTION_DEST:
                 option_dest = optarg;
+                break;
+
+            case OPTION_FALLBACK_PATHS:
+                if( options.fallback_paths != NULL )
+                    capsule_err( 1, "--fallback-paths can only be used once" );
+
+                options.fallback_paths = optarg;
                 break;
 
             case OPTION_LIBRARY_KNOWLEDGE:
