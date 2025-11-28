@@ -300,6 +300,19 @@ build:coverage:
                 path: _build/coverage/meson-logs/coverage.xml
         when: always
 
+build:coverage:expose:
+    stage: build
+    needs:
+        - build:coverage
+    image: ${CI_DEPENDENCY_PROXY_GROUP_IMAGE_PREFIX}/debian:testing-slim
+    script:
+        - 'true'
+    artifacts:
+        expose_as: 'Coverage report'
+        paths:
+            - _build/coverage/meson-logs/coveragereport/
+        when: always
+
 build:aarch64:
     stage: build
     needs: []
